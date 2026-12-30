@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MT_Sequencer</title>
+  <link rel="icon" href="icon.png?v=1.10.0" />
+  <link rel="stylesheet" href="css/app.css?v=1.10.0" />
+</head>
+<body>
+<div id="layout">
+  <div id="mock-viewer" hidden></div>
+
+  <main id="panel">
+    <div id="demo-banner" class="demo-banner" hidden>Demo mode: a fake 2-storey timber frame. Nothing is sent to Trimble Connect.</div>
+    <header class="hdr">
+      <div class="hdr-row">
+        <div>
+          <h1 class="brand"><img src="logo.png?v=1.10.0" alt="Metropolitan Timber" class="logo" />MT_Sequencer</h1>
+          <div id="project-name" class="muted">Connecting to Trimble Connect…</div>
+        </div>
+        <span id="conn-dot" class="dot" title="Connection"></span>
+      </div>
+      <div class="chips">
+        <span class="chip"><b id="stat-objects">0</b> objects</span>
+        <span class="chip"><b id="stat-steps">0</b> steps</span>
+        <span class="chip ver" id="app-version" title="Extension version">old version (reload)</span>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="layers" class="active">Layers</button>
+      <button role="tab" data-tab="record">Record</button>
+      <button role="tab" data-tab="schedule">Read</button>
+      <button role="tab" data-tab="play">Play</button>
+      <button role="tab" data-tab="write">Write</button>
+      <button role="tab" data-tab="settings" title="Settings">⚙</button>
+    </nav>
+
+    <!-- ============ LAYERS ============ -->
+    <section class="tab-body" data-tab="layers">
+      <div class="howto"><b>Start here.</b> Select objects in the 3D view and press <b>+ Selected</b> to put them on a layer. Then press <b>Sequence ›</b> to click out that layer's erection order. Layers play from top to bottom.</div>
+      <div id="lay-list"></div>
+      <div class="row"><input id="lay-new" placeholder="New layer name" aria-label="New layer name" /><button id="lay-add" class="btn">Add layer</button></div>
+      <div class="row wrap">
+        <button id="lay-color" class="btn sm">Colour by layer</button>
+        <button id="lay-reset" class="btn sm">Show all</button>
+        <button id="lay-unassign" class="btn sm">Take selected off layer</button>
+      </div>
+      <details id="lay-byprop" class="manual">
+        <summary>Add objects by property</summary>
+        <p class="help small" style="margin-top:6px">Fill a layer in one go, for example every object whose MT.Type is a glulam beam.</p>
+        <label>Property<select id="lay-prop"></select></label>
+        <button id="lay-read" class="btn sm">Read values from the model</button>
+        <div id="lay-values" class="small"></div>
+        <div id="lay-prop-add" hidden>
+          <label>Put ticked objects on<select id="lay-target"></select></label>
+          <div class="row wrap" style="margin-top:0"><button id="lay-tick-add" class="btn sm primary">Add to layer</button><button id="lay-tick-select" class="btn sm">Select in 3D view</button></div>
+        </div>
+      </details>
+      <details class="manual">
+        <summary>Share or back up layers</summary>
+        <p class="help small" style="margin-top:6px">Layers are saved in this browser, per project. Save them to a file to keep a copy or give them to a teammate.</p>
+        <div class="row wrap" style="margin-top:0"><button id="lay-save" class="btn sm">Save layers to file</button><label class="btn sm filebtn">Load layers file<input type="file" id="lay-load" accept=".json" /></label></div>
+      </details>
+    </section>
+
+    <!-- ============ RECORD (phase 1: click order) ============ -->
+    <section class="tab-body" data-tab="record" hidden>
+      <div class="howto"><b>Record</b> sets the erection order by clicking objects in the 3D view. Use it when you're working out the sequence yourself. <b>Read</b> takes the order from a CSV schedule you already have, such as an erection plan from Excel. You can use both: record a rough order here, then use Read to apply the official IDs.</div>
+      <label>Layer to sequence<select id="rec-layer"></select></label>
+      <label id="rec-solo-row" class="chk" hidden><input type="checkbox" id="rec-solo" checked /> Show only this layer while recording</label>
+      <p class="help">Turn on recording, then click objects in the 3D view in erection order. Each click becomes the next step. Ctrl/box-select several objects to put them in one step.</p>
+      <div class="grid2">
+        <label>Phase / prefix<input id="rec-phase" value="P1" /></label>
+        <label>ID format<input id="rec-template" value="{phase}-{n:3}" title="{phase} = prefix, {n:3} = step number padded to 3 digits" /></label>
+        <label>Next step #<input id="rec-next" type="number" min="1" value="1" /></label>
+        <label>Preview<input id="rec-preview" disabled /></label>
+      </div>
+      <button id="rec-toggle" class="btn primary big">● Start recording</button>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="rec-hold" /> Hold step — keep adding clicks to the same step</label>
+        <button id="rec-nextstep" class="btn sm" disabled>Next step ›</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="rec-reseq" /> Re-sequence objects that already have an ID</label>
+
+      <div id="inspector" class="card" hidden></div>
+
+      <div class="row wrap">
+        <button id="rec-undo" class="btn sm">↶ Undo last step</button>
+        <button id="rec-remove" class="btn sm">Remove selected</button>
+        <button id="rec-renumber" class="btn sm" title="Close gaps: renumber click-recorded steps 1..N">Renumber</button>
+        <button id="rec-clear" class="btn sm danger">Clear all</button>
+      </div>
+
+      <p class="help small-gap">Drag <b>⋮⋮</b> to move an object (or all selected rows), or drag the <b>step number</b> to move the whole step. Drop on the top or bottom edge of a row to insert before or after it, or on the middle to join that step.</p>
+      <div class="list-head">
+        <input id="list-filter" placeholder="Filter by ID, name, mark, type or phase…" />
+      </div>
+      <div class="table-wrap">
+        <table id="seq-table">
+          <thead><tr></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div id="list-more" class="muted small"></div>
+    </section>
+
+    <!-- ============ SCHEDULE (phase 2: CSV fine-tune) ============ -->
+    <section class="tab-body" data-tab="schedule" hidden>
+      <div class="howto"><b>Read</b> takes the erection order from a CSV schedule you already have. Use it when the sequence has been planned elsewhere, for example in Excel or a scheduling tool. To work out the order by clicking objects in the 3D view instead, use <b>Record</b>. You can combine them: record first, then read a schedule to apply the official IDs.</div>
+      <p class="help">Use a CSV schedule, for example your erection plan saved from Excel, to set each object's Sequence ID, step order, phase and planned date. Rows are matched to model objects by <b>GUID</b> first, then by <b>Mark</b>.</p>
+
+      <h3 class="stephead">1. Load the CSV</h3>
+      <label class="drop" id="csv-drop">
+        <input type="file" id="csv-file" accept=".csv,.txt,.tsv" hidden />
+        <span id="csv-label">Drop a CSV here or <u>browse</u></span>
+      </label>
+      <button id="csv-sample" class="btn sm" hidden>Load the sample schedule</button>
+
+      <div id="csv-map" hidden>
+        <h3 class="stephead">2. Check the columns</h3>
+        <p class="help small">Picked automatically from the column names. You need a <b>Sequence ID</b> column and a <b>GUID</b> or <b>Mark</b> column; the rest are optional. Every other column is kept too, so you can colour the playback by it, such as Type or Weight.</p>
+        <div class="grid2">
+          <label>GUID column<select data-col="guid"></select></label>
+          <label>Mark column<select data-col="mark"></select></label>
+          <label>Sequence ID column *<select data-col="seqId"></select></label>
+          <label>Order / step # column<select data-col="order"></select></label>
+          <label>Phase column<select data-col="phase"></select></label>
+          <label>Planned date column<select data-col="date"></select></label>
+        </div>
+
+        <h3 class="stephead">3. Choose which objects the schedule updates</h3>
+        <div class="scope">
+          <label class="scope-opt">
+            <input type="radio" name="csv-scope" value="sequence" checked />
+            <span><b>Only objects already in my sequence</b>
+              <span class="scope-text">Updates objects you've already sequenced, by clicking in the Record tab or from an earlier schedule. Rows for any other objects are skipped and listed in the report. <i>Use this to put the official IDs and order on a sequence you recorded yourself.</i></span></span>
+          </label>
+          <label class="scope-opt">
+            <input type="radio" name="csv-scope" value="model" />
+            <span><b>Every matching object in the loaded models</b>
+              <span class="scope-text">Also adds objects that aren't in your sequence yet, whenever a row matches them by GUID or Mark. <i>Use this when the CSV is your master schedule, or to build the whole sequence from it.</i> On a large model the first run takes a little longer while marks are read.</span></span>
+          </label>
+        </div>
+        <div class="scope-note">With either choice, matched objects take the CSV's values, which replace their current Sequence ID, order, phase and date. Sequenced objects that aren't in the CSV are left unchanged. Nothing in Trimble Connect or the model file is changed.</div>
+
+        <h3 class="stephead">4. Apply</h3>
+        <button id="csv-apply" class="btn primary">Apply schedule</button>
+        <div id="csv-report" class="card" hidden></div>
+
+        <hr />
+        <h3>Optional: auto-assign on select</h3>
+        <label class="chk"><input type="checkbox" id="auto-assign" /> When you select an object in the 3D view, look it up in this schedule and assign its sequence straight away.</label>
+        <div id="auto-card" class="card" hidden></div>
+      </div>
+    </section>
+
+    <!-- ============ PLAY ============ -->
+    <section class="tab-body" data-tab="play" hidden>
+      <div class="play-now">
+        <div id="play-label" class="play-id">—</div>
+        <div id="play-sub" class="muted small">No steps yet</div>
+      </div>
+      <input type="range" id="play-slider" min="0" max="0" value="0" />
+      <div class="transport">
+        <button class="btn" id="play-first" title="First">⏮</button>
+        <button class="btn" id="play-prev" title="Previous">◀</button>
+        <button class="btn primary" id="play-toggle" title="Play / pause">▶</button>
+        <button class="btn" id="play-next" title="Next">▶|</button>
+        <button class="btn" id="play-last" title="Show all">⏭</button>
+      </div>
+      <label id="play-scope-row" hidden>What to play<select id="play-scope"></select></label>
+      <label>Playback<select id="play-mode">
+        <option value="focus">Hide future steps, ghost past steps</option>
+        <option value="buildup">Build up from empty (start with everything hidden)</option>
+        <option value="custom">Custom (choose below)</option>
+      </select></label>
+      <p id="mode-note" class="help small" hidden>Everything starts hidden. Each step adds its objects (highlighted), earlier steps stay shown, and future steps and unsequenced objects stay hidden.</p>
+      <div class="grid2">
+        <label>Speed<select id="play-speed">
+          <option value="250">Fast (0.25 s)</option>
+          <option value="600" selected>Normal (0.6 s)</option>
+          <option value="1200">Slow (1.2 s)</option>
+          <option value="2500">Very slow (2.5 s)</option>
+        </select></label>
+        <label>Future steps<select id="play-future">
+          <option value="hidden">Hidden</option>
+          <option value="ghost">Ghosted</option>
+        </select></label>
+        <label>Unsequenced objects<select id="play-unseq">
+          <option value="ghost">Ghosted</option>
+          <option value="hidden">Hidden</option>
+          <option value="normal">Unchanged</option>
+        </select></label>
+        <label>Built objects<select id="play-built">
+          <option value="phase">Colour by phase</option>
+          <option value="data">Colour by data…</option>
+          <option value="original">Original colour</option>
+          <option value="ghost">Ghosted</option>
+        </select></label>
+      </div>
+      <div id="ghost-row" class="ghostrow" hidden>
+        <label for="play-ghost">Ghost opacity</label>
+        <input type="range" id="play-ghost" min="2" max="60" step="1" value="15" />
+        <span id="play-ghost-val">15%</span>
+      </div>
+      <div id="colorby-row" class="grid2" hidden>
+        <label>Colour built objects by<select id="play-colorby"></select></label>
+        <label>Colours<select id="play-colorscale">
+          <option value="auto">Automatic</option>
+          <option value="category">One per value</option>
+          <option value="range">Low → high scale</option>
+        </select></label>
+      </div>
+      <label class="chk"><input type="checkbox" id="play-zoom" /> Zoom to each step</label>
+      <div id="zoom-opts" class="zoomopts" hidden>
+        <div class="grid2">
+          <label>Camera angle<select id="play-angle">
+            <option value="current">Current view</option>
+            <option value="saved">Saved angle</option>
+          </select></label>
+          <label>Distance<select id="play-zoomfactor">
+            <option value="1">Tight</option>
+            <option value="1.5">Medium (1.5× away)</option>
+            <option value="2" selected>Wide (2× away)</option>
+            <option value="3">Very wide (3× away)</option>
+          </select></label>
+          <label>Camera move<select id="play-move">
+            <option value="cut" selected>Cut (instant)</option>
+            <option value="glide">Glide (smooth)</option>
+          </select></label>
+        </div>
+        <div class="row wrap" style="margin:2px 0 4px"><button id="play-saveangle" class="btn sm">Save current angle</button><button id="play-previewangle" class="btn sm" title="Frame the whole sequence from the saved angle">Preview</button></div>
+        <div id="angle-info" class="muted small"></div>
+      </div>
+      <div id="phase-legend" class="legend"></div>
+      <button id="play-reset" class="btn">Reset 3D view</button>
+
+      <hr />
+      <h3>Export video</h3>
+      <p class="help">Records the build-up from the current 3D view, using the playback options above. Set up the camera first, then leave the 3D view alone while it records.</p>
+      <div class="grid2">
+        <label>Resolution<select id="vid-res">
+          <option value="1280x720" selected>720p (1280 × 720)</option>
+          <option value="1920x1080">1080p (1920 × 1080)</option>
+        </select></label>
+        <label>Time per step<select id="vid-step">
+          <option value="0.5">0.5 s</option>
+          <option value="1" selected>1 s</option>
+          <option value="2">2 s</option>
+          <option value="3">3 s</option>
+        </select></label>
+      </div>
+      <label class="chk"><input type="checkbox" id="vid-caption" checked /> Show step ID, object name, phase, date and progress on the video</label>
+      <button id="vid-export" class="btn primary">Export MP4</button>
+      <div id="vid-progress" hidden>
+        <div class="progress"><div></div></div>
+        <div class="row"><span id="vid-status" class="muted small">Preparing…</span><button id="vid-cancel" class="btn sm">Cancel</button></div>
+      </div>
+    </section>
+
+    <!-- ============ WRITE ============ -->
+    <section class="tab-body" data-tab="write" hidden>
+      <h3>Export</h3>
+      <p class="help">One row per sequenced object, in build order. Choose any sequence data and model properties as columns. Use it to share the sequence: edit it in Excel and load it back with <b>Read</b>, or import it into Tekla or Revit.</p>
+      <details id="exp-cols" class="manual">
+        <summary>Columns to include (<span id="exp-count"></span>)</summary>
+        <div class="row" style="margin-top:6px"><input id="exp-filter" placeholder="Find a property…" /><button id="exp-rescan" class="btn sm">Rescan</button></div>
+        <div id="exp-status" class="muted small" style="margin:4px 0"></div>
+        <div id="exp-list" class="explist"></div>
+      </details>
+      <button id="export-csv" class="btn">Download sequence CSV</button>
+    </section>
+
+    <!-- ============ SETTINGS ============ -->
+    <section class="tab-body" data-tab="settings" hidden>
+      <label>Mark property (first match wins; <code>Set.Property</code> or <code>Property</code>)
+        <textarea id="set-mark" rows="6"></textarea>
+      </label>
+      <label>Name property
+        <textarea id="set-name" rows="3"></textarea>
+      </label>
+      <label>Record table columns (one per line, <code>Set.Property</code>; the column title is the part after the last dot)
+        <textarea id="set-cols" rows="3"></textarea>
+      </label>
+      <button id="set-pick" class="btn sm">Show properties of selected object</button>
+      <div id="prop-picker" class="picker" hidden></div>
+      <div class="grid2">
+        <label>Highlight colour<input type="color" id="set-hl" value="#ff7a00" /></label>
+      </div>
+      <button id="set-save" class="btn primary">Save settings</button>
+      <p class="muted small">Your sequence is saved automatically in this browser, per project. To share it with someone, use <b>Download sequence CSV</b> in the Write tab; they can load it with <b>Read</b>.</p>
+    </section>
+
+    <div id="confirm" class="modal" hidden>
+      <div class="modal-box" role="dialog" aria-modal="true">
+        <div id="confirm-title" class="modal-title"></div>
+        <div id="confirm-detail" class="muted small"></div>
+        <div class="row" style="justify-content:flex-end;margin-top:12px">
+          <button id="confirm-cancel" class="btn">Cancel</button>
+          <button id="confirm-ok" class="btn primary">OK</button>
+        </div>
+      </div>
+    </div>
+    <div id="export-modal" class="modal" hidden>
+      <div class="modal-box" role="dialog" aria-modal="true">
+        <div class="modal-title">Export</div>
+        <div class="muted small">Downloads are blocked on this demo page. Copy the text and paste it into a file.</div>
+        <textarea id="export-text" rows="9" readonly style="width:100%;margin-top:8px"></textarea>
+        <div class="row" style="justify-content:flex-end;margin-top:10px">
+          <button id="export-close" class="btn">Close</button>
+          <button id="export-copy" class="btn primary">Copy</button>
+        </div>
+      </div>
+    </div>
+    <div id="video-modal" class="modal" hidden>
+      <div class="modal-box wide" role="dialog" aria-modal="true">
+        <div class="modal-title">Sequence video ready</div>
+        <video id="video-preview" controls playsinline></video>
+        <div id="video-info" class="muted small"></div>
+        <div class="row" style="justify-content:flex-end;margin-top:10px">
+          <button id="video-close" class="btn">Close</button>
+          <button id="video-download" class="btn primary">Download</button>
+        </div>
+      </div>
+    </div>
+    <div id="toast" role="status"></div>
+  </main>
+</div>
+<script type="module" src="js/app.js?v=1.10.0"></script>
+</body>
+</html>
