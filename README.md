@@ -44,6 +44,22 @@ The **Layers** tab starts with Steel, Walls, Beams, Hardware and Roof. Rename, r
 - Layers are saved in your browser, per project. **Share or back up layers** saves them to a file that a teammate can load. Objects without a GUID can't be saved.
 - When layers play one after another, the exported CSV's **Order** is the overall build order, and a **Layer** column is included.
 
+### Trucks: plan the loads
+- Select pieces in the 3D view: the **Trucks** tab shows their count, total weight, volume and longest and widest piece. Press **New truck** or **Add to truck**. A truck can mix layers, and a piece rides on one truck at most.
+- Take pieces off with **✕** beside a piece, or select them and press **− Selected**. Steps recorded inside a truck are removed for pieces that leave it.
+- **Weight** is volume × the material's weight per cubic foot. Volume comes from the model when it has one, otherwise from the box around the piece, which is too big for turned or irregular pieces. **Material weights** holds the editable list (Timber 35 and Steel 490 lb/ft³ to start; add species as you need them) and sets the material of each layer. Layers named steel or hardware start as Steel. Select pieces to give them a different material, or type a weight beside a piece to replace the calculated one.
+- **Truck capacity, deck size and crane** sets the defaults for every truck and the crane capacity.
+- Press **Size** beside a piece to edit its length, width and thickness. Its volume is then exactly length × width × thickness. **Use model size** goes back.
+- Each truck has its own capacity, deck length, deck width and load height. Blank boxes use the defaults.
+- **Deck fit** checks the longest and widest piece against the deck, and the lowest possible stack height. It doesn't arrange the load.
+- **Sequence ›** opens the Record tab on that truck. Only its own pieces can be recorded. In **Play**, choose *All trucks, one after another*.
+- **Check every pick** adds the weight of each step plus rigging and compares it with the capacity you entered. These are planning estimates, not a lift plan.
+
+### Pictures and Excel (Write tab)
+- Turn the 3D view to any angle, name it and press **Save this view**. Pictures are taken from every ticked view: one per layer, truck or step.
+- **Download Excel** makes one workbook with Layers, Trucks, Sequence, Pieces and Pictures sheets. Totals add up the Pieces sheet, so a weight typed there carries through.
+- **Download pictures** saves the same pictures as a .zip.
+
 ### Record: set the order by clicking
 - **Record** tab: set the **Phase / prefix** (for example `L1`) and the **ID format** (`{phase}-{n:3}` produces `L1-001`). Press **Start recording**.
 - Click objects in the 3D view in erection order. Each click becomes the next step.
@@ -130,10 +146,13 @@ js/video.js          MP4 export (WebCodecs + vendored mp4-muxer, MIT)
 js/h264.js           Repackages H.264 for strict players (unit-tested)
 js/vendor/           mp4-muxer library
 js/tc.js             Workspace API wrapper (selection, properties, colour/visibility)
+js/trucks.js         Weights, truckloads, deck fit and crane picks (unit-tested)
+js/workbook.js       Excel workbook (uses vendored ExcelJS, MIT)
+js/zip.js            Zip writer for pictures (unit-tested)
 js/seqcore.js        Pure logic: GUID conversion, CSV, matching, steps (unit-tested)
 js/mock.js           Local demo viewer (only loads with ?mock or outside Connect)
 tools/set_version.py Stamps a version on all file references (run before uploading)
 tools/build_demo.py  Bundles a single-file demo page into dist/demo.html
 samples/schedule_template.csv
-tests/seqcore.test.mjs   Run with: npm test
+tests/seqcore.test.mjs   Run with: npm test (also trucks.test.mjs)
 ```

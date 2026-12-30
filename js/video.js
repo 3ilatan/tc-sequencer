@@ -2,8 +2,8 @@
 // Frames come from the 3D viewer's own snapshot (viewer.getSnapshot), are composed onto a
 // canvas with a caption band, encoded with WebCodecs (H.264, VP9 fallback) and muxed to MP4.
 // Browsers without WebCodecs fall back to a WebM recording via MediaRecorder.
-import { Muxer, ArrayBufferTarget } from "./vendor/mp4-muxer.mjs?v=1.10.0";
-import { AvcNormalizer, decodeTimeline } from "./h264.js?v=1.10.0";
+import { Muxer, ArrayBufferTarget } from "./vendor/mp4-muxer.mjs?v=1.12.0";
+import { AvcNormalizer, decodeTimeline } from "./h264.js?v=1.12.0";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

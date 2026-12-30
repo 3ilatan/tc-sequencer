@@ -127,7 +127,7 @@ export function createMock(host) {
               { name: "Phase", value: `Phase ${o.mark[1] === "1" ? "A" : "B"}`, type: 5 },
               { name: "Level", value: `Level ${o.mark[1]}`, type: 5 },
               ...(o.kind === "PANEL" ? [{ name: "Panel Ply", value: "5-ply", type: 5 }] : []) ] },
-            { name: "Dimensions", properties: [{ name: "Length", value: Math.round((o.box[3] - o.box[0] + o.box[4] - o.box[1]) * 1000), type: 0 }, { name: "Volume", value: 0.42, type: 2 }] },
+            { name: "Dimensions", properties: [{ name: "Length", value: Math.round((o.box[3] - o.box[0] + o.box[4] - o.box[1]) * 1000), type: 0 }, { name: "Volume", value: +((o.box[3] - o.box[0]) * (o.box[4] - o.box[1]) * (o.box[5] - o.box[2])).toFixed(4), type: 2 }] },
             ...(o.kind === "BEAM" ? [{ name: "Connections", properties: [{ name: "Hanger", value: "MTC-HB12", type: 5 }] }] : []),
           ] };
       }),

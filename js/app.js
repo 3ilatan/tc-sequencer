@@ -3,10 +3,14 @@ import {
   guidKey, uuidToIfc, formatSeqId, parseCsv, toCsv, guessColumns, buildSchedule, buildSteps,
   renumber, findProperty, listProperties, matchSchedule, fillLink, inferLinkTemplate, linkContext,
   hexToRgba, PHASE_COLORS, DEFAULT_LINK_TEMPLATE, naturalCompare, moveInSequence, colorScale, layeredSteps, layerPrefix,
-} from "./seqcore.js?v=1.10.0";
-import { Viewer, groupByModel } from "./tc.js?v=1.10.0";
-const APP_VERSION = "1.10.0";
-import { recordSequence } from "./video.js?v=1.10.0";
+} from "./seqcore.js?v=1.12.0";
+import { Viewer, groupByModel } from "./tc.js?v=1.12.0";
+const APP_VERSION = "1.12.0";
+import { recordSequence } from "./video.js?v=1.12.0";
+import { angleOf } from "./camera.js?v=1.12.0";
+import { DEFAULT_DENSITY, measurePiece, typedSize, pieceWeight, truckLoad, cranePick, feetInches, fmt } from "./trucks.js?v=1.12.0";
+import { zipChunks, safeName } from "./zip.js?v=1.12.0";
+import { buildWorkbook } from "./workbook.js?v=1.12.0";
 
 /* ============================== state ============================== */
 
@@ -137,16 +141,27 @@ const layerById = (id) => L.list.find((l) => l.id === id);
 const layerIdOf = (key) => { const m = L.members.get(key); return m ? m.layerId : ""; };
 const layerMembers = (id) => [...L.members.values()].filter((m) => m.layerId === id);
 const loaded = (arr) => arr.filter((m) => m.runtimeId !== undefined);
-const byLayer = () => L.members.size > 0 && L.playScope !== "steps";
+const byLayer = () => L.members.size > 0 && !["steps", "trucks"].includes(L.playScope) && !truckById(L.playScope);
+const byTruck = () => T.members.size > 0 && (L.playScope === "trucks" || !!truckById(L.playScope));
+/** What the steps are grouped by in playback: "trucks", "layers" or "" (one list). */
+const playGroup = () => (byTruck() ? "trucks" : byLayer() ? "layers" : "");
+/** The layer or truck with this id. */
+const scopeById = (id) => layerById(id) || truckById(id);
+const scopeMembers = (id) => (truckById(id) ? truckMembers(id) : layerMembers(id));
 
-const inScope = (it) => !L.active || layerIdOf(it.key) === L.active;
+const inScope = (it) => !L.active || (truckById(L.active) ? truckIdOf(it.key) : layerIdOf(it.key)) === L.active;
 const scopeItems = () => [...S.items.values()].filter(inScope);
 const layerSteps = (items) => layeredSteps(items, L.list.map((l) => l.id), (i) => layerIdOf(i.key));
 /** Every step of the project in playback order. */
-const allSteps = () => (byLayer() ? layerSteps([...S.items.values()]) : buildSteps([...S.items.values()]));
+const groupSteps = (items) => (byTruck() ? layeredSteps(items, T.list.map((t) => t.id), (i) => truckIdOf(i.key)) : byLayer() ? layerSteps(items) : buildSteps(items));
+const allSteps = () => groupSteps([...S.items.values()]);
 /** Steps shown in the Record list. */
 const listSteps = () => (L.active ? buildSteps(scopeItems()) : allSteps());
-const sameStep = (a, b) => a.seqId === b.seqId && (!(L.active || byLayer()) || layerIdOf(a.key) === layerIdOf(b.key));
+const sameStep = (a, b) => {
+  if (a.seqId !== b.seqId) return false;
+  if (truckById(L.active) || (!L.active && byTruck())) return truckIdOf(a.key) === truckIdOf(b.key);
+  return !(L.active || byLayer()) || layerIdOf(a.key) === layerIdOf(b.key);
+};
 
 function layersData() {
   const guids = new Map(L.list.map((l) => [l.id, []]));
@@ -171,8 +186,8 @@ function restoreLayers() {
   const d = store.get(layersKey(), null);
   if (d && Array.isArray(d.layers)) {
     setLayers(d.layers);
-    L.active = layerById(d.active) ? d.active : "";
-    L.playScope = d.playScope === "steps" || layerById(d.playScope) ? d.playScope : "layers";
+    L.active = scopeById(d.active) ? d.active : "";
+    L.playScope = ["steps", "trucks"].includes(d.playScope) || scopeById(d.playScope) ? d.playScope : "layers";
   } else L.list = DEFAULT_LAYERS.map(([n, c]) => newLayer(n, c));
 }
 
@@ -202,9 +217,9 @@ function renderLayers() {
     </div>`;
   }).join("") || `<div class="muted small">No layers. Add one below.</div>`;
   const opt = (v, t, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(t)}</option>`;
-  $("#rec-layer").innerHTML = opt("", "Whole model (no layer)", L.active) + L.list.map((l) => opt(l.id, l.name, L.active)).join("");
-  $("#play-scope").innerHTML = opt("layers", "All layers, one after another", L.playScope) + opt("steps", "All layers together, by step number", L.playScope) + L.list.map((l) => opt(l.id, `Only ${l.name}`, L.playScope)).join("");
-  $("#play-scope-row").hidden = !L.members.size;
+  $("#rec-layer").innerHTML = opt("", "Whole model (no layer)", L.active) + L.list.map((l) => opt(l.id, l.name, L.active)).join("") + T.list.map((t) => opt(t.id, `Truck: ${t.name}`, L.active)).join("");
+  $("#play-scope").innerHTML = opt("layers", "All layers, one after another", L.playScope) + opt("steps", "All layers together, by step number", L.playScope) + (T.list.length ? opt("trucks", "All trucks, one after another", L.playScope) : "") + L.list.map((l) => opt(l.id, `Only ${l.name}`, L.playScope)).join("") + T.list.map((t) => opt(t.id, `Only ${t.name}`, L.playScope)).join("");
+  $("#play-scope-row").hidden = !(L.members.size || T.members.size);
   const target = $("#lay-target").value;
   $("#lay-target").innerHTML = L.list.map((l) => opt(l.id, l.name, target)).join("");
   $("#rec-solo-row").hidden = !L.active;
@@ -213,14 +228,15 @@ function renderLayers() {
 /** Layers or their contents changed: save, and redraw everything that depends on them. */
 function layersChanged() {
   S.play.painted = -1;
-  if (L.active && !layerById(L.active)) L.active = "";
-  if (!["layers", "steps"].includes(L.playScope) && !layerById(L.playScope)) L.playScope = "layers";
+  if (L.active && !scopeById(L.active)) L.active = "";
+  if (!["layers", "steps", "trucks"].includes(L.playScope) && !scopeById(L.playScope)) L.playScope = "layers";
+  if (L.playScope === "trucks" && !T.list.length) L.playScope = "layers";
   saveLayers(); renderLayers(); renderList();
 }
 
 /** Point the Record tab at the active layer: its prefix and its next step number. */
 function syncRecordScope() {
-  const l = layerById(L.active);
+  const l = scopeById(L.active);
   S.holdN = null; S.lastStepKeys = []; $("#rec-nextstep").disabled = true;
   $("#rec-phase").value = l ? l.prefix : S.settings.phase;
   $("#rec-next").value = maxOrder() + 1;
@@ -229,7 +245,7 @@ function syncRecordScope() {
 
 async function setActiveLayer(id) {
   if (S.recording) await toggleRecording();
-  L.active = layerById(id) ? id : "";
+  L.active = scopeById(id) ? id : "";
   syncRecordScope();
   $("#inspector").hidden = true;
   layersChanged();
@@ -414,6 +430,633 @@ async function loadLayersFile(file) {
   toast(`Loaded ${L.list.length} layers, ${loaded([...L.members.values()]).length} of ${L.members.size} objects found in the model`);
 }
 
+/* ============================== trucks ============================== */
+// A truck is a named load. A piece rides on one truck at most, whatever its layer. Weight is volume × density
+// (from the piece's material, or its layer's material) unless a weight was typed for the piece.
+
+const T = {
+  list: [],              // [{ id, name, prefix, date, time, maxLb, deckL, deckW, maxH, note }] in delivery order; blank limits use cfg
+  members: new Map(),    // object key -> { key, guid, modelId, runtimeId, truckId }
+  typed: new Map(),      // object key -> typed weight in lb
+  mat: new Map(),        // object key -> material id chosen for that piece
+  dims: new Map(),       // object key -> typed [length, width, thickness] in feet
+  editing: "",           // piece whose size boxes are open
+  info: new Map(),       // object key -> { name, mark, size } read from the model
+  cfg: { materials: [{ id: "timber", name: "Timber", density: DEFAULT_DENSITY }, { id: "steel", name: "Steel", density: 490 }], layerMat: {}, maxLb: "", deckL: 48, deckW: 8.5, maxH: 8.5, capacity: "", rigging: "" },
+  views: [],             // [{ id, name, on, cam }]
+  sel: [],               // pieces selected in the 3D view
+  open: new Set(),       // trucks whose piece list is open
+};
+const truckById = (id) => T.list.find((t) => t.id === id);
+const truckIdOf = (key) => { const m = T.members.get(key); return m ? m.truckId : ""; };
+const truckMembers = (id) => [...T.members.values()].filter((m) => m.truckId === id);
+const truckColor = (id) => PHASE_COLORS[Math.max(0, T.list.findIndex((t) => t.id === id)) % PHASE_COLORS.length];
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const savedKey = (k) => !k.startsWith("rt:");
+
+const materialById = (id) => T.cfg.materials.find((m) => m.id === id);
+/** A layer's material: the one chosen, or Steel for layers named steel or hardware, or the first in the list. */
+const layerMaterial = (l) => (l && (materialById(T.cfg.layerMat[l.id]) || (/steel|hardware/i.test(l.name) && materialById("steel")))) || T.cfg.materials[0];
+const materialOf = (key) => materialById(T.mat.get(key)) || layerMaterial(layerById(layerIdOf(key)));
+const densityOf = (key) => Number(materialOf(key).density) || 0;
+const sizeOf = (key) => (T.dims.has(key) ? typedSize(T.dims.get(key)) : (T.info.get(key) || {}).size);
+const limitOf = (t, f) => Number(t[f]) || Number(T.cfg[f]) || 0; // the truck's own limit, or the default one
+const lbOf = (key) => pieceWeight(sizeOf(key), densityOf(key), T.typed.get(key));
+const loadOf = (t) => truckLoad(truckMembers(t.id).map((m) => ({ size: sizeOf(m.key), lb: lbOf(m.key) })),
+  { maxLb: limitOf(t, "maxLb"), deckL: limitOf(t, "deckL"), deckW: limitOf(t, "deckW"), maxH: limitOf(t, "maxH") });
+
+/* ---- saving ---- */
+
+const trucksKey = () => `mt-seq-trucks:${S.project ? S.project.id : "none"}`;
+const trucksData = () => ({ type: "mt-trucks", v: 1, cfg: T.cfg, views: T.views, typed: [...T.typed].filter(([k]) => savedKey(k)), dims: [...T.dims].filter(([k]) => savedKey(k)), mat: [...T.mat].filter(([k]) => savedKey(k)),
+  trucks: T.list.map((t) => ({ ...t, guids: truckMembers(t.id).map((m) => m.guid).filter(Boolean) })) });
+function saveTrucks() {
+  try { localStorage.setItem(trucksKey(), JSON.stringify(trucksData())); }
+  catch { toast("Your browser couldn't save the trucks. Use Save trucks to file to keep them.", true); }
+}
+function setTrucks(d) {
+  T.cfg = { ...T.cfg, ...(d.cfg || {}) };
+  T.views = Array.isArray(d.views) ? d.views.filter((v) => v && v.cam) : [];
+  T.typed = new Map(d.typed || []);
+  T.dims = new Map(d.dims || []);
+  T.mat = new Map(d.mat || []);
+  if (!Array.isArray(T.cfg.materials) || !T.cfg.materials.length) T.cfg.materials = [{ id: "timber", name: "Timber", density: DEFAULT_DENSITY }];
+  T.members = new Map();
+  T.list = d.trucks.map(({ guids, ...t }) => t);
+  d.trucks.forEach((t) => (t.guids || []).forEach((guid) => { const key = guidKey(guid); if (key) T.members.set(key, { key, guid, modelId: "", runtimeId: undefined, truckId: t.id }); }));
+}
+function restoreTrucks() {
+  const d = store.get(trucksKey(), null);
+  if (d && Array.isArray(d.trucks)) setTrucks(d);
+}
+async function loadTrucksFile(file) {
+  let d = null;
+  try { d = JSON.parse(await file.text()); } catch { /* reported below */ }
+  if (!d || d.type !== "mt-trucks" || !Array.isArray(d.trucks) || !d.trucks.every((t) => t && t.id && t.name)) return toast("That isn't a trucks file saved from this app", true);
+  if (T.members.size && !(await askConfirm("Replace your trucks with the ones in this file?", "Typed weights, limits and saved views are replaced too. Recorded steps are kept."))) return;
+  if (S.recording) await toggleRecording();
+  if (truckById(L.active)) L.active = "";
+  setTrucks(d);
+  await resolveRuntimeIds();
+  syncRecordScope(); trucksChanged(); layersChanged(); renderViews();
+  toast(`Loaded ${plural(T.list.length, "truck")}, ${loaded([...T.members.values()]).length} of ${T.members.size} pieces found in the model`);
+}
+
+/** Trucks, loads, weights or limits changed: save and redraw. */
+function trucksChanged() {
+  S.play.painted = -1;
+  saveTrucks();
+  const draw = () => {
+    const back = focusMark();
+    renderTrucks(); renderTruckSelection(); layersChanged();
+    if (back) back();
+  };
+  // leaving a box by pressing a button: redraw after the click, or the button is replaced under the mouse
+  if (S.pointerDown) document.addEventListener("click", () => setTimeout(draw), { once: true, capture: true }); else setTimeout(draw); // after focus has moved to the next box
+}
+
+/** Remember which box on the Trucks tab has the cursor, to put it back after a redraw. */
+function focusMark() {
+  const el = document.activeElement, host = el && el.closest("#trk-sel, #trk-list, #mat-list");
+  if (!host || el.tagName !== "INPUT") return null;
+  const sel = ["truck", "key", "mat"].map((k) => { const p = el.closest(`[data-${k}]`); return p ? `[data-${k}="${CSS.escape(p.dataset[k])}"] ` : ""; }).join("");
+  const own = ["f", "piece", "dim", "mf"].filter((k) => el.dataset[k]).map((k) => `[data-${k}="${el.dataset[k]}"]`).join("");
+  if (!own) return null;
+  return () => { const n = host.querySelector(sel + "input" + own); if (n) { n.focus(); n.select(); } };
+}
+
+/* ---- reading pieces ---- */
+
+/** Read name, mark, size and volume of pieces not read yet. */
+async function measure(objs, progress) {
+  const need = objs.filter((o) => o.runtimeId !== undefined && !T.info.has(objKey(o)));
+  let done = 0;
+  for (const [modelId, ids] of Object.entries(groupByModel(need))) for (let i = 0; i < ids.length; i += 200) {
+    const part = ids.slice(i, i + 200);
+    const [desc, boxes] = await Promise.all([S.viewer.describe(modelId, part, S.settings.markPaths, S.settings.namePaths), S.viewer.boxesById(modelId, part)]);
+    for (const o of desc) T.info.set(objKey(o), { name: o.name, mark: o.mark, size: measurePiece(boxes.get(o.runtimeId), o.props) });
+    done += part.length;
+    if (progress) progress(done, need.length);
+  }
+}
+
+/** Leave out assemblies and other containers when their parts are there too, so nothing is weighed twice. */
+async function withoutContainers(objs) {
+  if (objs.length < 2) return objs;
+  const parents = await S.viewer.ancestors(groupByModel(objs));
+  const leaves = objs.filter((o) => !parents.has(ridKey(o.modelId, o.runtimeId)));
+  return leaves.length ? leaves : objs;
+}
+
+let selTurn = 0;
+async function refreshTruckSelection() {
+  const turn = ++selTurn;
+  const objs = await withoutContainers(await S.viewer.identify(await selectedByModel()));
+  if (objs.some((o) => !T.info.has(objKey(o)))) $("#trk-sel").innerHTML = `<span class="muted">Reading ${plural(objs.length, "piece")}…</span>`;
+  await measure(objs);
+  if (turn !== selTurn) return; // a newer selection is on its way
+  T.sel = objs;
+  renderTruckSelection();
+}
+
+/* ---- drawing ---- */
+
+const PIECE_LIMIT = 200;
+/** Rows of pieces with a weight box and a ✕. */
+function pieceRows(objs, removeTitle) {
+  return `<div class="pieces">${objs.slice(0, PIECE_LIMIT).map((o) => {
+    const key = objKey(o), i = T.info.get(key) || {}, z = sizeOf(key), own = T.dims.has(key), typed = T.typed.get(key), calc = pieceWeight(z, densityOf(key));
+    const t = truckById(truckIdOf(key));
+    return `<div class="piece" data-key="${esc(key)}">
+      <button class="pname" data-piece="find" title="Show this piece in the 3D view"><b>${esc(i.name || i.mark || (o.runtimeId === undefined ? "Not in the loaded models" : "Piece"))}${i.mark && i.name ? ` · ${esc(i.mark)}` : ""}</b>
+      <span class="muted">${z && z.l ? `${feetInches(z.l)} × ${feetInches(z.w)} × ${feetInches(z.t)}${z.loose ? ' <span class="warn" title="Turned or irregular piece: this is the box around it, so the real size is smaller">approx.</span>' : ""} · ${fmt(z.ft3, 1)} ft³ · ${esc(materialOf(key).name)}${own ? " · edited" : ""}` : "No size"}${t && removeTitle.startsWith("Des") ? ` · on ${esc(t.name)}` : ""}</span></button>
+      <button class="linkbtn" data-piece="size" title="Edit length, width and thickness" aria-expanded="${T.editing === key}">Size</button>
+      <input type="number" min="0" step="any" data-piece="lb" class="${typed ? "typed" : ""}" value="${typed ?? ""}" placeholder="${Number.isFinite(calc) ? Math.round(calc) : "lb?"}" title="Weight in lb. Type a number to replace the calculated weight; clear it to go back." aria-label="Weight in pounds" />
+      <button class="linkbtn" data-piece="remove" title="${removeTitle}" aria-label="${removeTitle}">✕</button>${T.editing === key ? `
+      <div class="dims">${[["Length (ft)", "l", 1], ["Width (ft)", "w", 1], ["Thickness (in)", "t", 12]].map(([label, d, k]) => `<label>${label}<input type="number" min="0" step="any" data-piece="dim" data-dim="${d}" value="${z && z[d] ? +(z[d] * k).toFixed(3) : ""}" /></label>`).join("")}
+      ${own ? `<button class="btn sm" data-piece="undim" title="Go back to the size read from the model">Use model size</button>` : ""}</div>` : ""}</div>`;
+  }).join("")}${objs.length > PIECE_LIMIT ? `<div class="muted small">Showing the first ${PIECE_LIMIT} of ${objs.length}.</div>` : ""}</div>`;
+}
+
+const matOptions = (cur) => T.cfg.materials.map((m) => `<option value="${esc(m.id)}" ${m.id === cur ? "selected" : ""}>${esc(m.name)} (${esc(m.density)} lb/ft³)</option>`).join("");
+
+function renderTruckSelection() {
+  const box = $("#trk-sel"), sel = T.sel;
+  if (!sel.length) { box.innerHTML = `<span class="muted">Nothing selected. Click or box-select pieces in the 3D view.</span>`; return; }
+  const load = truckLoad(sel.map((o) => ({ size: sizeOf(objKey(o)), lb: lbOf(objKey(o)) })));
+  const target = ($("#trk-target") || {}).value, open = ($("#trk-sel-list") || {}).open;
+  const onTruck = sel.filter((o) => truckIdOf(objKey(o))).length;
+  box.innerHTML = `<div class="sel-lb">${fmt(load.lb)} lb</div>
+    <div>${plural(load.n, "piece")} · ${fmt(load.ft3, 1)} ft³ · longest ${feetInches(load.longest)} · widest ${feetInches(load.widest)}</div>
+    ${load.noWeight ? `<div class="warn">${load.warnings[0]}, so the real total is higher</div>` : ""}
+    ${onTruck ? `<div class="muted small">${onTruck} already on a truck. Adding moves ${onTruck === 1 ? "it" : "them"}.</div>` : ""}
+    <div class="row wrap" style="margin:8px 0 4px">
+      <button class="btn sm primary" data-sel="new">New truck</button>
+      ${T.list.length ? `<select id="trk-target" class="inline-select" aria-label="Truck">${T.list.map((t) => `<option value="${esc(t.id)}" ${t.id === target ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select><button class="btn sm" data-sel="add">Add to truck</button>` : ""}
+      ${onTruck ? `<button class="btn sm" data-sel="off">Take off truck</button>` : ""}
+    </div>
+    <details id="trk-sel-list" ${open ? "open" : ""}><summary>Pieces and weights</summary>
+      <div class="row" style="margin:6px 0"><input id="trk-each" type="number" min="0" step="any" placeholder="Weight of each piece (lb)" aria-label="Weight of each selected piece" /><button class="btn sm" data-sel="each">Set for all</button></div>
+      <label>Material of the selected pieces<select id="trk-mat"><option value="">${new Set(sel.map((o) => materialOf(objKey(o)).id)).size > 1 ? "Mixed" : `${esc(materialOf(objKey(sel[0])).name)}`}: change to…</option><option value="layer">Same as the layer</option>${matOptions("")}</select></label>
+      ${pieceRows(sel, "Deselect this piece")}</details>`;
+}
+
+function renderTrucks() {
+  $("#trk-list").innerHTML = T.list.map((t, i) => {
+    const d = loadOf(t), max = limitOf(t, "maxLb"), off = d.n ? "" : "disabled";
+    const missing = truckMembers(t.id).filter((m) => m.runtimeId === undefined).length;
+    return `<div class="layer${t.id === L.active ? " active" : ""}" data-truck="${esc(t.id)}">
+      <div class="layer-top">
+        <span class="dot" style="background:${truckColor(t.id)};margin:0"></span>
+        <input data-f="name" value="${esc(t.name)}" aria-label="Truck name" title="Click to rename" />
+        <span class="muted small">${plural(d.n, "piece")}</span>
+        <button class="linkbtn" data-act="up" title="Deliver earlier" aria-label="Move ${esc(t.name)} up" ${i ? "" : "disabled"}>▲</button>
+        <button class="linkbtn" data-act="down" title="Deliver later" aria-label="Move ${esc(t.name)} down" ${i < T.list.length - 1 ? "" : "disabled"}>▼</button>
+        <button class="linkbtn" data-act="delete" title="Delete truck" aria-label="Delete ${esc(t.name)}">✕</button>
+      </div>
+      <div class="trk-load"><b>${fmt(d.lb)} lb${max ? ` <span class="muted">of ${fmt(max)}</span>` : ""}</b><span class="muted">${d.n ? `longest ${feetInches(d.longest)}` : ""}</span></div>
+      ${max ? `<div class="trk-bar${d.lb > max ? " over" : ""}"><i style="width:${Math.min(100, (d.lb / max) * 100)}%"></i></div>` : ""}
+      ${d.warnings.map((w) => `<div class="warn small">${esc(w)}</div>`).join("")}
+      ${missing ? `<div class="warn small">${plural(missing, "piece")} not found in the loaded models</div>` : ""}
+      <div class="trk-grid"><label>Delivery date<input type="date" data-f="date" value="${esc(t.date)}" /></label><label>Time<input type="time" data-f="time" value="${esc(t.time)}" /></label><label>Capacity (lb)<input type="number" min="0" step="any" data-f="maxLb" value="${esc(t.maxLb)}" placeholder="${esc(T.cfg.maxLb || "None")}" /></label>
+        ${[["Deck length (ft)", "deckL"], ["Deck width (ft)", "deckW"], ["Load height (ft)", "maxH"]].map(([label, f]) => `<label>${label}<input type="number" min="0" step="any" data-f="${f}" value="${esc(t[f])}" placeholder="${esc(T.cfg[f] || "None")}" /></label>`).join("")}</div>
+      <div class="layer-btns">
+        <button class="btn sm" data-act="add" title="Put the pieces selected in the 3D view on this truck">+ Selected</button>
+        <button class="btn sm" data-act="off" title="Take the pieces selected in the 3D view off this truck" ${off}>− Selected</button>
+        <button class="btn sm" data-act="select" title="Select this load in the 3D view" ${off}>Select</button>
+        <button class="btn sm" data-act="only" title="Show only this load" ${off}>Only</button>
+        <button class="btn sm primary" data-act="sequence" title="Record the order of this truck" ${off}>Sequence ›</button>
+      </div>
+      <details data-open="${esc(t.id)}" ${T.open.has(t.id) ? "open" : ""}><summary class="small">Pieces, weights and notes</summary>
+        <label style="margin-top:6px">Notes<input data-f="note" value="${esc(t.note)}" placeholder="Gate, laydown, permit…" /></label>
+        ${pieceRows(truckMembers(t.id), "Take off this truck")}</details>
+    </div>`;
+  }).join("") || `<div class="muted small" style="margin-bottom:8px">No trucks yet. Select pieces and press New truck.</div>`;
+  const all = [...T.members.keys()].map(lbOf).filter(Number.isFinite).reduce((a, b) => a + b, 0);
+  const left = [...L.members.keys()].filter((k) => !T.members.has(k)).length;
+  $("#trk-total").textContent = T.list.length ? `${plural(T.list.length, "truck")} · ${plural(T.members.size, "piece")} · ${fmt(all)} lb${L.members.size ? ` · ${left ? `${plural(left, "layered piece")} not on a truck` : "every layered piece is on a truck"}` : ""}` : "";
+  const cur = $("#trk-left-layer").value;
+  $("#trk-left-layer").innerHTML = `<option value="">All layers</option>` + L.list.map((l) => `<option value="${esc(l.id)}" ${l.id === cur ? "selected" : ""}>${esc(l.name)}</option>`).join("");
+  $$("#trk-cfg [data-cfg]").forEach((i) => { if (document.activeElement !== i) i.value = T.cfg[i.dataset.cfg] ?? ""; });
+  $("#mat-list").innerHTML = T.cfg.materials.map((m, i) => `<div class="matrow" data-mat="${esc(m.id)}"><input data-mf="name" value="${esc(m.name)}" aria-label="Material name" /><input data-mf="density" type="number" min="0" step="any" value="${esc(m.density)}" aria-label="Weight of ${esc(m.name)} in lb per cubic foot" /><span class="muted small">lb/ft³</span><button class="linkbtn" data-mdel title="${i ? "Delete material" : "The first material is the default and can't be deleted"}" aria-label="Delete ${esc(m.name)}" ${i ? "" : "disabled"}>✕</button></div>`).join("");
+  $("#trk-density").innerHTML = L.list.map((l) => `<label>${esc(l.name)}<select data-layer-mat="${esc(l.id)}">${matOptions(layerMaterial(l).id)}</select></label>`).join("");
+}
+
+/* ---- changing loads ---- */
+
+/** Steps recorded inside a truck no longer apply once the piece leaves it. Returns how many were dropped. */
+function dropTruckSteps(keys) {
+  const gone = keys.filter((k) => { const it = S.items.get(k), t = truckIdOf(k); return it && t && it.scope === t; });
+  gone.forEach(removeItem);
+  if (gone.length) persist();
+  return gone.length;
+}
+const droppedNote = (n) => (n ? ` · ${plural(n, "recorded step")} removed` : "");
+
+function putOnTruck(id, objs) {
+  const move = objs.filter((o) => truckIdOf(objKey(o)) !== id);
+  const dropped = dropTruckSteps(move.map(objKey));
+  for (const o of move) { const key = objKey(o); T.members.set(key, { key, guid: o.guid || "", modelId: o.modelId, runtimeId: o.runtimeId, truckId: id }); }
+  trucksChanged();
+  const t = truckById(id), noGuid = move.filter((o) => !o.guid).length;
+  toast(move.length ? `${plural(move.length, "piece")} put on ${t.name}: ${fmt(loadOf(t).lb)} lb${droppedNote(dropped)}${noGuid ? ` · ${noGuid} have no GUID, so they won't be saved` : ""}` : `Already on ${t.name}`, noGuid > 0);
+}
+
+function takeOffTruck(keys) {
+  keys = keys.filter((k) => T.members.has(k));
+  if (!keys.length) return toast("None of those pieces are on this truck");
+  const dropped = dropTruckSteps(keys);
+  keys.forEach((k) => T.members.delete(k));
+  trucksChanged();
+  toast(`${plural(keys.length, "piece")} taken off${droppedNote(dropped)}`);
+}
+
+function newTruck() {
+  let n = T.list.length + 1;
+  while (T.list.some((t) => t.name.toLowerCase() === `truck ${n}`)) n++;
+  const t = { id: "T" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: `Truck ${n}`, prefix: `T${n}`, date: "", time: "", maxLb: "", note: "" };
+  T.list.push(t);
+  return t;
+}
+
+async function truckSelectionAction(act) {
+  if (S.recording) return toast("Stop recording first", true);
+  const sel = T.sel;
+  if (!sel.length) return toast("Select pieces in the 3D view first");
+  if (act === "new") return putOnTruck(newTruck().id, sel);
+  if (act === "add") return putOnTruck($("#trk-target").value, sel);
+  if (act === "off") return takeOffTruck(sel.map(objKey));
+  if (act === "each") {
+    const lb = Number($("#trk-each").value);
+    sel.forEach((o) => (lb > 0 ? T.typed.set(objKey(o), lb) : T.typed.delete(objKey(o))));
+    trucksChanged();
+    toast(lb > 0 ? `${plural(sel.length, "piece")} set to ${fmt(lb)} lb each` : "Back to calculated weights");
+  }
+}
+
+async function truckAction(id, act) {
+  const t = truckById(id), i = T.list.indexOf(t);
+  if (!t) return;
+  if (act === "sequence") { await setActiveLayer(id); return showTab("record"); }
+  if (S.recording) return toast("Stop recording first", true);
+  if (act === "up" || act === "down") {
+    const j = i + (act === "up" ? -1 : 1);
+    if (T.list[j]) [T.list[i], T.list[j]] = [T.list[j], T.list[i]];
+    return trucksChanged();
+  }
+  const members = truckMembers(id);
+  if (act === "delete") {
+    if (members.length && !(await askConfirm(`Delete ${t.name}?`, `Its ${plural(members.length, "piece")} go back to having no truck, and steps recorded in this truck are removed.`))) return;
+    dropTruckSteps(members.map((m) => m.key));
+    members.forEach((m) => T.members.delete(m.key));
+    T.list.splice(i, 1);
+    const wasActive = L.active === id;
+    trucksChanged();
+    if (wasActive) syncRecordScope();
+    return;
+  }
+  if (act === "add") { await refreshTruckSelection(); return T.sel.length ? putOnTruck(id, T.sel) : toast("Select pieces in the 3D view first"); }
+  if (act === "off") { await refreshTruckSelection(); return T.sel.length ? takeOffTruck(T.sel.map(objKey).filter((k) => truckIdOf(k) === id)) : toast("Select the pieces to take off first"); }
+  const objs = loaded(members);
+  if (!objs.length) return toast(`Nothing on ${t.name} is in the loaded models`, true);
+  if (act === "select") { await S.viewer.setSelection(groupByModel(objs), "set"); return refreshTruckSelection(); }
+  if (act === "only") { stopPlay(); S.play.painted = -1; await showOnly(objs); }
+}
+
+function editTruck(id, field, value) {
+  const t = truckById(id);
+  if (!t) return;
+  if (field === "name") {
+    value = value.trim();
+    if (!value || T.list.some((x) => x !== t && x.name.toLowerCase() === value.toLowerCase())) { toast(value ? `There's already a truck called ${value}` : "A truck needs a name", true); return renderTrucks(); }
+  }
+  t[field] = value;
+  if (["date", "time", "note"].includes(field)) return saveTrucks(); // nothing else shows these, and a redraw would interrupt typing
+  trucksChanged();
+}
+
+async function pieceAction(el, e) {
+  const row = el.closest("[data-key]"), key = row.dataset.key, truck = el.closest("[data-truck]");
+  const act = el.dataset.piece;
+  if (act === "lb") {
+    if (e.type !== "change") return;
+    Number(el.value) > 0 ? T.typed.set(key, Number(el.value)) : T.typed.delete(key);
+    return trucksChanged();
+  }
+  if (act === "dim") {
+    if (e.type !== "change") return;
+    const box = (d) => Number(row.querySelector(`[data-dim="${d}"]`).value);
+    const d = [box("l"), box("w"), box("t") / 12];
+    if (d.every((n) => n > 0)) { T.dims.set(key, d); trucksChanged(); } // wait until all three are filled in
+    return;
+  }
+  if (e.type !== "click") return;
+  if (act === "size") { T.editing = T.editing === key ? "" : key; renderTrucks(); return renderTruckSelection(); }
+  if (act === "undim") { T.dims.delete(key); return trucksChanged(); }
+  if (S.recording) return toast("Stop recording first", true);
+  if (act === "remove" && truck) return takeOffTruck([key]);
+  const o = act === "remove" ? null : T.members.get(key) || T.sel.find((x) => objKey(x) === key);
+  if (act === "remove") {
+    await S.viewer.setSelection(groupByModel(T.sel.filter((x) => objKey(x) !== key)), "set");
+    return refreshTruckSelection();
+  }
+  if (!o || o.runtimeId === undefined) return toast("That piece isn't in the loaded models", true);
+  await S.viewer.zoomTo(groupByModel([o]), { factor: 3 });
+}
+
+async function colorTrucks() {
+  if (S.recording) return toast("Stop recording first", true);
+  if (!T.members.size) return toast("Put some pieces on a truck first");
+  stopPlay(); S.play.painted = -1;
+  await S.viewer.resetAll();
+  await S.viewer.setAll(ghostState());
+  for (const t of T.list) await S.viewer.setState(groupByModel(loaded(truckMembers(t.id))), { visible: true, color: hexToRgba(truckColor(t.id)), opacity: 1 });
+}
+
+async function showNotOnTruck() {
+  if (S.recording) return toast("Stop recording first", true);
+  const id = $("#trk-left-layer").value;
+  const objs = loaded([...L.members.values()]).filter((m) => (!id || m.layerId === id) && !T.members.has(m.key));
+  if (!L.members.size) return toast("Put pieces on layers first");
+  if (!objs.length) return toast(id ? `Every ${layerById(id).name} piece is on a truck` : "Every layered piece is on a truck");
+  stopPlay(); S.play.painted = -1;
+  await showOnly(objs);
+  toast(`Showing ${plural(objs.length, "piece")} not on a truck`);
+}
+
+/* ---- crane picks ---- */
+
+const craneCfg = () => ({ rigging: Number(T.cfg.rigging) || 0, capacity: Number(T.cfg.capacity) || 0 });
+/** Weight of the step just recorded, shown under the step ID. */
+async function showPick(items) {
+  await measure(items);
+  const el = $("#pick-info");
+  if (!el) return;
+  const p = cranePick(items.map((i) => lbOf(i.key)), craneCfg());
+  el.innerHTML = `Pick: <b class="${p.over ? "bad" : ""}">${fmt(p.lb)} lb</b>${craneCfg().rigging ? " with rigging" : ""}${p.over ? ` <span class="bad">over the ${fmt(craneCfg().capacity)} lb capacity</span>` : ""}${p.missing ? ` <span class="warn">${p.missing} without a weight</span>` : ""}`;
+}
+
+async function checkPicks() {
+  const out = $("#trk-crane-out"), steps = allSteps(), cfg = craneCfg();
+  if (!steps.length) { out.textContent = "No steps recorded yet. Sequence a truck or layer first."; return; }
+  out.textContent = "Checking…";
+  await measure([...S.items.values()]);
+  const picks = steps.map((s) => ({ s, ...cranePick(s.items.map((i) => lbOf(i.key)), cfg) }));
+  const heavy = picks.reduce((a, b) => (b.lb > a.lb ? b : a)), over = picks.filter((p) => p.over), blank = picks.filter((p) => p.missing);
+  out.innerHTML = `<div>${plural(steps.length, "pick")} · heaviest ${fmt(heavy.lb)} lb (${esc(heavy.s.seqId)})</div>
+    ${!cfg.capacity ? `<div class="muted">Enter a crane capacity to check against it.</div>` : over.length ? `<div class="warn">Over capacity: ${over.slice(0, 30).map((p) => `${esc(p.s.seqId)} (${fmt(p.lb)} lb)`).join(", ")}${over.length > 30 ? ` +${over.length - 30} more` : ""}</div>` : `<div>${blank.length ? "No pick with known weights is over capacity" : "Every pick is within the capacity entered"}.</div>`}
+    ${blank.length ? `<div class="warn">${plural(blank.length, "pick")} can't be checked fully: a piece has no weight.</div>` : ""}`;
+}
+
+/* ============================== saved views, pictures and Excel ============================== */
+
+function renderViews() {
+  $("#view-list").innerHTML = T.views.map((v) => `<div class="viewrow" data-view="${esc(v.id)}"><label class="chk"><input type="checkbox" ${v.on ? "checked" : ""} /> ${esc(v.name)}</label>
+    <button class="btn sm" data-act="go">Go to</button><button class="btn sm" data-act="update" title="Replace with the current 3D view">Update</button><button class="linkbtn" data-act="delete" title="Delete view" aria-label="Delete ${esc(v.name)}">✕</button></div>`).join("")
+    || `<div class="muted small" style="margin-bottom:6px">No saved views yet. Pictures will use the angle on screen.</div>`;
+}
+
+async function saveView() {
+  const cam = await S.viewer.getCamera();
+  if (!cam) return toast("Couldn't read the 3D view's camera", true);
+  const typed = $("#view-name").value.trim();
+  let name = typed, n = T.views.length + 1;
+  if (!name) do name = `View ${n++}`; while (T.views.some((v) => v.name === name));
+  if (T.views.some((v) => v.name.toLowerCase() === name.toLowerCase())) return toast(`There's already a view called ${name}. Press Update beside it to replace it.`, true);
+  T.views.push({ id: "V" + Date.now().toString(36), name, on: true, cam });
+  $("#view-name").value = "";
+  saveTrucks(); renderViews();
+  toast(`Saved ${name}`);
+}
+
+async function viewAction(id, act) {
+  const v = T.views.find((x) => x.id === id);
+  if (!v) return;
+  if (act === "go") return S.viewer.setCamera(v.cam);
+  if (act === "update") { v.cam = await S.viewer.getCamera(); toast(`${v.name} updated`); }
+  if (act === "delete") T.views = T.views.filter((x) => x !== v);
+  saveTrucks(); renderViews();
+}
+
+const loadImg = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("Couldn't read the 3D view's picture.")); i.src = src; });
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Picture of the 3D view with a caption band underneath. */
+async function takePicture(title, sub, view) {
+  const img = await loadImg(await S.viewer.snapshot());
+  const k = Math.min(1, 1920 / img.width), w = Math.round(img.width * k), h = Math.round(img.height * k), u = Math.max(w / 1280, 0.55), band = Math.round(74 * u);
+  const c = document.createElement("canvas"); c.width = w; c.height = h + band;
+  const x = c.getContext("2d");
+  x.fillStyle = "#ffffff"; x.fillRect(0, 0, w, h + band);
+  x.drawImage(img, 0, 0, w, h);
+  x.fillStyle = "#1b232c"; x.fillRect(0, h, w, band);
+  const font = (wt, px) => `${wt} ${Math.round(px * u)}px "Open Sans", "Segoe UI", Arial, sans-serif`;
+  const fit = (t, max) => { t = String(t); if (x.measureText(t).width <= max) return t; while (t && x.measureText(t + "…").width > max) t = t.slice(0, -1); return t + "…"; };
+  const pad = 20 * u, right = [S.project && S.project.name, new Date().toLocaleDateString()].filter(Boolean).join(" · ");
+  x.fillStyle = "#ffffff"; x.font = font(700, 25); x.fillText(fit(title, w * 0.6), pad, h + 32 * u);
+  x.fillStyle = "#c4ced8"; x.font = font(400, 17); x.fillText(fit(sub, w * 0.6), pad, h + 58 * u);
+  x.textAlign = "right"; x.fillText(fit(view, w * 0.3), w - pad, h + 32 * u); x.fillText(fit(right, w * 0.33), w - pad, h + 58 * u);
+  const b64 = c.toDataURL("image/jpeg", 0.9).split(",")[1];
+  return { title, view, b64, w: c.width, h: c.height };
+}
+const b64Bytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+
+/** The ticked stages as lists of groups to show one after another. */
+function pictureStages() {
+  const sum = (items) => { const lb = items.map((i) => lbOf(objKey(i))).filter(Number.isFinite).reduce((a, b) => a + b, 0); return `${plural(items.length, "piece")} · ${fmt(lb)} lb`; };
+  const out = [];
+  if ($("#pic-layers").checked) out.push({ name: "Layers", groups: L.list.map((l) => ({ title: l.name, items: loaded(layerMembers(l.id)), color: l.color, after: l.color, sub: "" })) });
+  if ($("#pic-trucks").checked) out.push({ name: "Trucks", groups: T.list.map((t) => ({ title: t.name, items: loaded(truckMembers(t.id)), color: truckColor(t.id), after: truckColor(t.id), sub: [t.date, t.time].filter(Boolean).join(" ") })) });
+  if ($("#pic-steps").checked) out.push({ name: "Steps", groups: allSteps().map((s) => {
+    const items = loaded(s.items), first = items[0], g = byTruck() ? truckById(truckIdOf(first && first.key)) : layerById(layerIdOf(first && first.key));
+    return { title: s.seqId, items, color: S.settings.highlight, after: g ? (g.color || truckColor(g.id)) : "#2E7D9A", sub: [stepNames(items), g && g.name].filter(Boolean).join(" · ") };
+  }) });
+  for (const s of out) { s.groups = s.groups.filter((g) => g.items.length); s.groups.forEach((g) => (g.sub = [sum(g.items), g.sub].filter(Boolean).join(" · "))); }
+  return out.filter((s) => s.groups.length);
+}
+
+function picProgress(on, text = "", f = 0) {
+  $("#pic-progress").hidden = !on;
+  $("#pic-status").textContent = text;
+  $("#pic-progress .progress > div").style.width = `${Math.round(f * 100)}%`;
+}
+
+/** Show each group of each ticked stage and picture it from every ticked view. */
+async function makePictures() {
+  const stages = pictureStages(), style = $("#pic-style").value, zoom = $("#pic-frame").value === "zoom";
+  const before = await S.viewer.getCamera();
+  const ticked = T.views.filter((v) => v.on);
+  const views = ticked.length ? ticked : [{ name: "Current view", cam: before }];
+  const total = stages.reduce((a, s) => a + s.groups.length, 0) * views.length;
+  if (!total) throw new Error("Nothing to picture yet. Tick a stage that has pieces on it.");
+  if (total > 150 && !(await askConfirm(`Take ${total} pictures?`, `That's about ${Math.ceil(total / 60)} minutes. Leave the 3D view alone while it runs.`))) return null;
+  const pics = [], paintIt = (items, st) => S.viewer.setState(groupByModel(items), st);
+  try {
+    for (const stage of stages) {
+      await S.viewer.resetAll();
+      if (style === "ghost") await S.viewer.setAll(ghostState());
+      for (let i = 0; i < stage.groups.length; i++) {
+        const g = stage.groups[i], prev = stage.groups[i - 1];
+        if (style === "only") await showOnly(g.items);
+        else if (style !== "ghost") await showOnly(stage.groups.slice(0, i + 1).flatMap((x) => x.items));
+        if (prev && style !== "only") await paintIt(prev.items, style === "build" ? { visible: true, color: hexToRgba(prev.after), opacity: 1 } : ghostState());
+        await paintIt(g.items, { visible: true, color: hexToRgba(g.color), opacity: 1 });
+        for (const v of views) {
+          if (S.picCancel) throw new Error("cancelled");
+          picProgress(true, `Picture ${pics.length + 1} of ${total}…`, pics.length / total);
+          await S.viewer.setCamera(v.cam);
+          if (zoom) await S.viewer.zoomTo(groupByModel(g.items), { factor: 1.5, angle: angleOf(v.cam) });
+          await pause(400); // let the 3D view finish drawing
+          const p = await takePicture(g.title, g.sub, v.name);
+          pics.push({ ...p, title: `${stage.name}: ${g.title}`, file: `${stage.name}/${safeName(v.name)}/${String(i + 1).padStart(3, "0")} ${safeName(g.title)}.jpg` });
+        }
+      }
+    }
+  } finally {
+    S.play.painted = -1; S.play.k = -1; updatePlayLabel();
+    await S.viewer.resetAll();
+    await S.viewer.setCamera(before).catch(() => {});
+  }
+  return pics;
+}
+
+let excelLib;
+function loadExcel() {
+  return (excelLib ||= new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = "js/vendor/exceljs.min.js"; s.onload = () => res(window.ExcelJS);
+    s.onerror = () => { excelLib = null; rej(new Error("Couldn't load the Excel writer. Check your connection and try again.")); };
+    document.head.appendChild(s);
+  }));
+}
+
+/** Everything the workbook needs, as plain data. */
+function workbookData(pictures) {
+  const objs = new Map([...L.members, ...T.members, ...S.items].map(([k, o]) => [k, o]));
+  const steps = allSteps(), stepNo = new Map();
+  steps.forEach((s, i) => s.items.forEach((it) => stepNo.set(it.key, i + 1)));
+  const layerName = (k) => (layerById(layerIdOf(k)) || { name: "(no layer)" }).name, truckName = (k) => (truckById(truckIdOf(k)) || { name: "(no truck)" }).name;
+  const order = (list, id) => { const i = list.findIndex((x) => x.id === id); return i < 0 ? 1e6 : i; };
+  const pieces = [...objs].map(([key, o]) => {
+    const i = T.info.get(key) || {}, z = sizeOf(key) || {}, it = S.items.get(key) || {};
+    return { key, truck: truckName(key), layer: layerName(key), step: stepNo.get(key) || 0, name: i.name || it.name || "", mark: i.mark || it.mark || "", l: z.l, w: z.w, t: z.t, ft3: z.ft3,
+      material: materialOf(key).name, density: densityOf(key), typed: T.typed.get(key), lb: lbOf(key), volSource: z.volSource || "", guid: o.guid || "" };
+  }).sort((a, b) => order(T.list, truckIdOf(a.key)) - order(T.list, truckIdOf(b.key)) || (a.step || 1e6) - (b.step || 1e6) || order(L.list, layerIdOf(a.key)) - order(L.list, layerIdOf(b.key)) || naturalCompare(a.mark, b.mark));
+  const names = (items, f) => [...new Set(items.map((i) => f(i.key)))].join(", ");
+  return {
+    project: (S.project && S.project.name) || "", date: new Date().toLocaleString(), settings: { materials: T.cfg.materials, ...craneCfg() },
+    layers: [...L.list.map((l) => ({ name: l.name })), ...(pieces.some((p) => p.layer === "(no layer)") ? [{ name: "(no layer)" }] : [])],
+    trucks: T.list.map((t) => { const d = loadOf(t); return { ...t, maxLb: limitOf(t, "maxLb"), deckL: limitOf(t, "deckL"), deckW: limitOf(t, "deckW"), maxH: limitOf(t, "maxH"), longest: d.longest, widest: d.widest, minHeight: d.minHeight, warnings: d.warnings }; }),
+    pieces: pieces.map(({ key, ...p }) => p),
+    steps: steps.map((s, i) => { const w = s.items.map((x) => lbOf(x.key)), p = cranePick(w); return { n: i + 1, seqId: s.seqId, truck: names(s.items, truckName), layer: names(s.items, layerName), count: s.items.length, names: stepNames(s.items), lb: p.lb, missing: p.missing, date: s.date }; }),
+    pictures: (pictures || []).map((p) => ({ title: p.title, view: p.view, data: p.b64, w: p.w, h: p.h })),
+  };
+}
+
+async function exportStages(kind) {
+  if (S.picBusy) return;
+  if (S.recording) await toggleRecording();
+  stopPlay();
+  const objs = [...new Map([...L.members, ...T.members, ...S.items]).values()];
+  if (!objs.length) return toast("Put some pieces on a layer or truck first", true);
+  S.picBusy = true; S.picCancel = false; S.exporting = true;
+  const btns = ["#xls-export", "#pic-export", "#pic-one"].map((b) => $(b));
+  btns.forEach((b) => (b.disabled = true));
+  const base = safeName((S.project && S.project.name) || "project");
+  try {
+    picProgress(true, "Reading pieces…");
+    await measure(objs, (d, n) => picProgress(true, `Reading pieces… ${d} / ${n}`, d / n));
+    if (kind === "zip") {
+      const pics = await makePictures();
+      if (!pics) return;
+      downloadBlob(`${base} pictures.zip`, new Blob(zipChunks(pics.map((p) => ({ name: p.file, data: b64Bytes(p.b64) }))), { type: "application/zip" }));
+      return toast(`${plural(pics.length, "picture")} saved`);
+    }
+    const pics = $("#pic-inxls").checked && pictureStages().length ? await makePictures() : [];
+    if (!pics) return;
+    picProgress(true, "Writing the workbook…", 1);
+    const wb = buildWorkbook(await loadExcel(), workbookData(pics));
+    downloadBlob(`${base} sequencing.xlsx`, new Blob([await wb.xlsx.writeBuffer()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    toast(`Excel saved${pics.length ? ` with ${plural(pics.length, "picture")}` : ""}`);
+  } catch (e) {
+    if (e.message === "cancelled") toast("Export cancelled"); else throw e;
+  } finally {
+    S.picBusy = false; S.exporting = false;
+    btns.forEach((b) => (b.disabled = false));
+    picProgress(false);
+  }
+}
+
+async function pictureOnScreen() {
+  const p = await takePicture((S.project && S.project.name) || "Model", $("#view-name").value.trim(), "");
+  downloadBlob(`${safeName((S.project && S.project.name) || "model")} view.jpg`, new Blob([b64Bytes(p.b64)], { type: "image/jpeg" }));
+}
+
+function wireTrucks(run) {
+  const sel = $("#trk-sel"), list = $("#trk-list");
+  document.addEventListener("pointerdown", () => (S.pointerDown = true), true);
+  ["pointerup", "pointercancel"].forEach((n) => document.addEventListener(n, () => (S.pointerDown = false), true));
+  const onPiece = run((e) => { const el = e.target.closest("[data-piece]"); return el && pieceAction(el, e); });
+  for (const box of [sel, list]) { box.addEventListener("click", onPiece); box.addEventListener("change", onPiece); }
+  sel.addEventListener("click", run((e) => { const b = e.target.closest("[data-sel]"); return b && truckSelectionAction(b.dataset.sel); }));
+  list.addEventListener("click", run((e) => { const b = e.target.closest("button[data-act]"); return b && truckAction(b.closest("[data-truck]").dataset.truck, b.dataset.act); }));
+  list.addEventListener("change", (e) => { if (e.target.dataset.f) editTruck(e.target.closest("[data-truck]").dataset.truck, e.target.dataset.f, e.target.value); });
+  list.addEventListener("toggle", (e) => { const id = e.target.dataset.open; if (id) e.target.open ? T.open.add(id) : T.open.delete(id); }, true);
+  $("#trk-add").onclick = () => { newTruck(); trucksChanged(); };
+  $("#trk-color").onclick = run(colorTrucks);
+  $("#trk-reset").onclick = run(() => (S.recording ? toast("Stop recording first", true) : resetView()));
+  $("#trk-left").onclick = run(showNotOnTruck);
+  $("#trk-crane").onclick = run(checkPicks);
+  $("#trk-cfg").addEventListener("change", (e) => {
+    const { cfg } = e.target.dataset;
+    if (cfg) T.cfg[cfg] = e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0);
+    else return;
+    $("#trk-crane-out").textContent = "";
+    trucksChanged();
+  });
+  $("#trk-mats").addEventListener("change", (e) => {
+    const el = e.target, m = el.dataset.mf && materialById(el.closest("[data-mat]").dataset.mat);
+    if (el.dataset.layerMat) T.cfg.layerMat[el.dataset.layerMat] = el.value;
+    else if (m && el.dataset.mf === "density") { if (Number(el.value) > 0) m.density = Number(el.value); else toast("Enter a weight above zero", true); }
+    else if (m) { if (el.value.trim()) m.name = el.value.trim(); else toast("A material needs a name", true); }
+    else return;
+    trucksChanged();
+  });
+  $("#trk-mats").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-mdel]");
+    if (!b) return;
+    const id = b.closest("[data-mat]").dataset.mat, m = materialById(id);
+    T.cfg.materials = T.cfg.materials.filter((x) => x.id !== id);
+    for (const [k, v] of [...T.mat]) if (v === id) T.mat.delete(k);
+    for (const [k, v] of Object.entries(T.cfg.layerMat)) if (v === id) delete T.cfg.layerMat[k];
+    trucksChanged();
+    toast(`${m.name} deleted. Its pieces now use their layer's material.`);
+  });
+  $("#mat-add").onclick = () => {
+    const name = $("#mat-name").value.trim(), density = Number($("#mat-density").value);
+    if (!name || !(density > 0)) return toast("Enter a name and a weight in lb per cubic foot", true);
+    if (T.cfg.materials.some((m) => m.name.toLowerCase() === name.toLowerCase())) return toast(`${name} is already in the list`, true);
+    T.cfg.materials.push({ id: "M" + Date.now().toString(36), name, density });
+    $("#mat-name").value = $("#mat-density").value = "";
+    trucksChanged();
+  };
+  sel.addEventListener("change", (e) => {
+    if (e.target.id !== "trk-mat" || !e.target.value) return;
+    const v = e.target.value;
+    T.sel.forEach((o) => (v === "layer" ? T.mat.delete(objKey(o)) : T.mat.set(objKey(o), v)));
+    trucksChanged();
+  });
+  $("#trk-save").onclick = () => download(`trucks_${safeName((S.project && S.project.name) || "project")}.json`, JSON.stringify(trucksData(), null, 1), "application/json");
+  $("#trk-load").onchange = run(async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) await loadTrucksFile(f); });
+  $("#view-save").onclick = run(saveView);
+  $("#view-list").addEventListener("click", run((e) => { const b = e.target.closest("button[data-act]"); return b && viewAction(b.closest("[data-view]").dataset.view, b.dataset.act); }));
+  $("#view-list").addEventListener("change", (e) => { const v = T.views.find((x) => x.id === e.target.closest("[data-view]").dataset.view); if (v) { v.on = e.target.checked; saveTrucks(); } });
+  $("#xls-export").onclick = run(() => exportStages("xlsx"));
+  $("#pic-export").onclick = run(() => exportStages("zip"));
+  $("#pic-one").onclick = run(pictureOnScreen);
+  $("#pic-cancel").onclick = () => { S.picCancel = true; $("#pic-status").textContent = "Cancelling…"; };
+}
+
 /* ============================== items ============================== */
 
 const colLabel = (path) => path.slice(path.lastIndexOf(".") + 1) || path;
@@ -499,7 +1142,7 @@ function renderList() {
       <td>${it.runtimeId === undefined ? '<span class="src" title="Not found in the loaded models">n/a</span>' : ""}</td>
     </tr>`;
   }).join("");
-  $("#list-more").textContent = rows.length > LIST_LIMIT ? `Showing first ${LIST_LIMIT} of ${rows.length} — use the filter.` : rows.length ? "" : L.active ? `No steps on ${layerById(L.active).name} yet.` : "No sequenced objects yet.";
+  $("#list-more").textContent = rows.length > LIST_LIMIT ? `Showing first ${LIST_LIMIT} of ${rows.length} — use the filter.` : rows.length ? "" : L.active ? `No steps on ${scopeById(L.active).name} yet.` : "No sequenced objects yet.";
   refreshStats();
 }
 
@@ -514,6 +1157,8 @@ function showInspector(objs, note = "") {
     <div class="big-id">${esc(it && it.seqId ? it.seqId : "Not sequenced")}</div>
     <div>${esc(first.mark || "(no mark)")} · ${esc(first.name || "")}${objs.length > 1 ? ` <span class="muted">+${objs.length - 1} more</span>` : ""}</div>
     ${layer ? `<div class="small">Layer: <b>${esc(layer.name)}</b></div>` : ""}
+    ${truckById(truckIdOf(objKey(first))) ? `<div class="small">Truck: <b>${esc(truckById(truckIdOf(objKey(first))).name)}</b></div>` : ""}
+    <div id="pick-info" class="small"></div>
     <div class="muted small">${first.guid ? "GUID " + esc(first.guid) : '<span class="bad">No GUID: this object can only be matched by Mark</span>'}</div>
     ${note ? `<div>${note}</div>` : ""}`;
 }
@@ -546,6 +1191,7 @@ async function handleSelection(sel, args) {
   }
   S.lastSel = cur;
   S.selectedKeys = new Set([...cur].map((k) => S.ridIndex.get(k)).filter(Boolean));
+  if (!$('.tab-body[data-tab="trucks"]').hidden) await refreshTruckSelection();
   if (args && args.origin && args.origin.isSelf) { renderList(); return; }
   if (!Object.keys(added).length) { renderList(); return; }
 
@@ -561,7 +1207,16 @@ async function handleSelection(sel, args) {
 
 async function recordObjects(objs) {
   let elsewhere = 0;
-  if (L.active) {
+  const truck = truckById(L.active);
+  if (truck) {
+    // within a truck: only its own pieces can be sequenced, so a stray click never changes the load
+    const other = objs.filter((o) => truckIdOf(objKey(o)) !== truck.id);
+    elsewhere = other.length;
+    objs = objs.filter((o) => !other.includes(o));
+    if (!objs.length) { const t = truckById(truckIdOf(objKey(other[0]))); return showInspector(other, `<span class="warn">Not recorded: this is ${t ? `on ${esc(t.name)}` : "not on a truck"}, and you're sequencing ${esc(truck.name)}. Change the load in the Trucks tab.</span>`); }
+    if (!byTruck()) { L.playScope = "trucks"; saveLayers(); }
+  } else if (L.active) {
+    if (byTruck()) { L.playScope = "layers"; saveLayers(); }
     // within a layer: objects on another layer are left alone, objects on no layer join this one
     const other = objs.filter((o) => { const l = layerIdOf(objKey(o)); return l && l !== L.active; });
     elsewhere = other.length;
@@ -585,7 +1240,7 @@ async function recordObjects(objs) {
   const n = hold && S.holdN ? S.holdN : Number($("#rec-next").value) || maxOrder() + 1;
   const phase = $("#rec-phase").value.trim();
   const seqId = formatSeqId($("#rec-template").value, { phase, n });
-  for (const o of fresh) upsertItem(o, { seqId, order: n, phase, source: "click", dirty: true });
+  for (const o of fresh) upsertItem(o, { seqId, order: n, phase, source: "click", dirty: true, scope: L.active });
 
   if (hold) { S.holdN = n; $("#rec-nextstep").disabled = false; }
   else $("#rec-next").value = n + 1;
@@ -598,8 +1253,9 @@ async function recordObjects(objs) {
   S.lastStepKeys = now.map((i) => i.key);
 
   const noGuid = fresh.filter((o) => !o.guid).length;
-  showInspector(fresh, `<span class="ok">✓ Assigned step ${n}</span>${already.length ? ` <span class="muted">(${already.length} already sequenced, skipped)</span>` : ""}${elsewhere ? ` <span class="muted">(${elsewhere} on other layers, skipped)</span>` : ""}${noGuid ? ` <span class="bad">${noGuid} without GUID</span>` : ""}`);
+  showInspector(fresh, `<span class="ok">✓ Assigned step ${n}</span>${already.length ? ` <span class="muted">(${already.length} already sequenced, skipped)</span>` : ""}${elsewhere ? ` <span class="muted">(${elsewhere} not on this ${truck ? "truck" : "layer"}, skipped)</span>` : ""}${noGuid ? ` <span class="bad">${noGuid} without GUID</span>` : ""}`);
   S.viewer.status(`Recorded ${seqId}`);
+  showPick(now).catch(console.warn);
   persist(); renderLayers();
 }
 
@@ -616,10 +1272,10 @@ async function toggleRecording() {
     S.lastSel = new Set();
     if (!Number($("#rec-next").value) || Number($("#rec-next").value) <= maxOrder()) $("#rec-next").value = maxOrder() + 1;
     await S.viewer.resetAll();
-    const objs = L.active ? loaded(layerMembers(L.active)) : [];
+    const objs = L.active ? loaded(scopeMembers(L.active)) : [];
     if (objs.length && $("#rec-solo").checked) await showOnly(objs);
     await S.viewer.setState(groupByModel(scopeItems()), { color: RECORDED });
-    toast(L.active ? `Recording ${layerById(L.active).name}: click objects in erection order` : "Recording — click objects in erection order");
+    toast(L.active ? `Recording ${scopeById(L.active).name}: click objects in erection order` : "Recording — click objects in erection order");
   } else {
     S.holdN = null; $("#rec-nextstep").disabled = true;
     await S.viewer.resetAll();
@@ -666,9 +1322,10 @@ function doRenumber() {
     const items = scopeItems();
     for (const it of items) if (it.source === "click") it.phase = phase; // steps recorded before the layer existed take its prefix
     n = renumber(items, template, phase);
-  } else if (byLayer()) {
-    // each layer counts from 1 on its own
-    for (const id of [...L.list.map((l) => l.id), ""]) n += renumber([...S.items.values()].filter((i) => layerIdOf(i.key) === id), template, phase);
+  } else if (playGroup()) {
+    // each layer or truck counts from 1 on its own
+    const t = byTruck(), idOf = t ? truckIdOf : layerIdOf;
+    for (const id of [...(t ? T : L).list.map((l) => l.id), ""]) n += renumber([...S.items.values()].filter((i) => idOf(i.key) === id), template, phase);
   } else n = renumber([...S.items.values()], template, phase);
   $("#rec-next").value = maxOrder() + 1;
   S.play.painted = -1;
@@ -677,8 +1334,8 @@ function doRenumber() {
 }
 
 async function clearAll() {
-  const l = layerById(L.active);
-  if (!(await askConfirm(l ? `Remove every step on the ${l.name} layer?` : "Remove every object from the sequence?", l ? "The objects stay on the layer. Other layers aren't changed." : "Your layers are kept."))) return;
+  const l = scopeById(L.active);
+  if (!(await askConfirm(l ? `Remove every step on ${l.name}?` : "Remove every object from the sequence?", l ? "The objects stay where they are. Steps on other layers and trucks aren't changed." : "Your layers and trucks are kept."))) return;
   scopeItems().forEach((i) => removeItem(i.key));
   S.holdN = null; S.play.painted = -1;
   $("#rec-next").value = 1;
@@ -993,8 +1650,8 @@ async function ensurePlayData() {
 
 function preparePlay() {
   const items = loaded([...S.items.values()]);
-  const only = L.members.size && layerById(L.playScope);
-  const steps = only ? buildSteps(items.filter((i) => layerIdOf(i.key) === only.id)) : byLayer() ? layerSteps(items) : buildSteps(items);
+  const only = scopeById(L.playScope);
+  const steps = only ? buildSteps(items.filter((i) => (truckById(only.id) ? truckIdOf : layerIdOf)(i.key) === only.id)) : groupSteps(items);
   S.play.steps = steps;
   S.play.colors = phaseColors(steps);
   S.play.colorKey = null; // data colours are recomputed (model values stay cached)
@@ -1357,10 +2014,11 @@ const SEQ_EXPORT = [
   ["seq:name", "Name", (i) => i.name],
   ["seq:seqId", "SequenceID", (i) => i.seqId],
   ["seq:step", "Step", (i, step) => step],
-  ["seq:order", "Order", (i, step) => (byLayer() ? step : Number.isFinite(i.order) ? i.order : "")],
+  ["seq:order", "Order", (i, step) => (playGroup() ? step : Number.isFinite(i.order) ? i.order : "")],
   ["seq:phase", "Phase", (i) => i.phase],
   ["seq:date", "PlannedDate", (i) => i.date],
   ["seq:layer", "Layer", (i) => (layerById(layerIdOf(i.key)) || {}).name || ""],
+  ["seq:truck", "Truck", (i) => (truckById(truckIdOf(i.key)) || {}).name || ""],
 ];
 
 function exportCols() {
@@ -1501,7 +2159,7 @@ async function showPropPicker(obj) {
 async function resolveRuntimeIds() {
   S.models = await S.viewer.getLoadedModels();
   const items = [...S.items.values()].filter((i) => i.guid);
-  const members = [...L.members.values()].filter((m) => m.guid);
+  const members = [...L.members.values(), ...T.members.values()].filter((m) => m.guid);
   if (!(items.length || members.length) || !S.models.length) return;
   S.ridIndex.clear();
   const found = await S.viewer.resolveGuids([...items, ...members].map((i) => i.guid), S.models);
@@ -1513,7 +2171,8 @@ async function resolveRuntimeIds() {
   }
   S.markIndex = null;
   await fillMissingMarks();
-  renderList(); renderLayers();
+  renderList(); renderLayers(); renderTrucks();
+  measure(loaded([...T.members.values()])).then(renderTrucks).catch(console.warn);
 }
 
 async function fillMissingMarks() {
@@ -1628,7 +2287,7 @@ function wireDrag(tb) {
   tb.addEventListener("pointerdown", (e) => {
     const handle = e.target.closest && e.target.closest("[data-drag]");
     if (!handle || e.button > 0) return;
-    if (!L.active && byLayer()) return toast("Choose a layer above to re-order its steps");
+    if (!L.active && playGroup()) return toast(`Choose a ${byTruck() ? "truck" : "layer"} above to re-order its steps`);
     const tr = handle.closest("tr");
     const keys = dragKeys(tr, handle.dataset.drag);
     if (!keys.length) return;
@@ -1672,6 +2331,8 @@ function showTab(tab) {
   $$(".tab-body").forEach((s) => (s.hidden = s.dataset.tab !== tab));
   if (tab === "play") preparePlay();
   if (tab === "layers") renderLayers();
+  if (tab === "trucks") { renderTrucks(); refreshTruckSelection().catch((e) => toast(e.message, true)); }
+  if (tab === "write") renderViews();
 }
 
 function wire() {
@@ -1696,12 +2357,14 @@ function wire() {
   $("#rec-layer").onchange = run((e) => setActiveLayer(e.target.value));
   $("#play-scope").onchange = () => { stopPlay(); L.playScope = $("#play-scope").value; layersChanged(); preparePlay(); if (S.play.k >= 0) goTo(0); };
 
+  wireTrucks(run);
+
   // record
   $("#rec-toggle").onclick = toggleRecording;
   $("#rec-nextstep").onclick = nextHeldStep;
   $("#rec-hold").onchange = () => { if (!$("#rec-hold").checked) nextHeldStep(); };
-  ["#rec-phase", "#rec-template", "#rec-next"].forEach((s) => $(s).addEventListener("input", () => { updatePreview(); const l = layerById(L.active);
-    if (l) { l.prefix = $("#rec-phase").value; saveLayers(); } else S.settings.phase = $("#rec-phase").value;
+  ["#rec-phase", "#rec-template", "#rec-next"].forEach((s) => $(s).addEventListener("input", () => { updatePreview(); const l = scopeById(L.active);
+    if (l) { l.prefix = $("#rec-phase").value; saveLayers(); saveTrucks(); } else S.settings.phase = $("#rec-phase").value;
     S.settings.template = $("#rec-template").value; store.set("mt-seq-settings", S.settings); }));
   $("#rec-undo").onclick = undoLastStep;
   $("#rec-remove").onclick = removeSelected;
@@ -1838,6 +2501,11 @@ async function boot() {
     S.settings.rev = 10;
     store.set("mt-seq-settings", S.settings);
   }
+  if (S.settings.rev < 11) { // v1.11: offer the Truck column
+    if (S.settings.exportCols && !S.settings.exportCols.includes("seq:truck")) S.settings.exportCols.push("seq:truck");
+    S.settings.rev = 11;
+    store.set("mt-seq-settings", S.settings);
+  }
   if (JSON.stringify(S.settings.columns) === JSON.stringify(["MT.Type", "MT.Phase"])) S.settings.columns = [...DEFAULT_SETTINGS.columns]; // v1.4.0 default
   loadSettingsUI();
 
@@ -1848,13 +2516,13 @@ async function boot() {
     $("#demo-banner").hidden = false;
     $("#csv-sample").hidden = false;
     $("#mock-viewer").hidden = false;
-    mockApi = (await import("./mock.js?v=1.10.0")).createMock($("#mock-viewer"));
+    mockApi = (await import("./mock.js?v=1.12.0")).createMock($("#mock-viewer"));
   }
 
   try {
     S.viewer.on("viewer.onSelectionChanged", onSelectionChanged);
     S.viewer.on("app.viewReset", () => { if (L.hidden.size) { L.hidden.clear(); renderLayers(); } });
-    S.viewer.on("viewer.onModelStateChanged", () => { L.values = null; $("#lay-values").innerHTML = ""; $("#lay-prop-add").hidden = true; S.modelProps = null; S.play.allIds = null; S.propCache.clear(); S.play.colorKey = null; setTimeout(resolveRuntimeIds, 500); });
+    S.viewer.on("viewer.onModelStateChanged", () => { L.values = null; $("#lay-values").innerHTML = ""; $("#lay-prop-add").hidden = true; S.modelProps = null; S.play.allIds = null; S.propCache.clear(); T.info.clear(); S.play.colorKey = null; setTimeout(resolveRuntimeIds, 500); });
     await S.viewer.connect({ mockApi });
     $("#conn-dot").className = "dot on";
     S.project = await S.viewer.getProject();
@@ -1865,6 +2533,7 @@ async function boot() {
       for (const it of saved.items) S.items.set(it.key, { ...it, order: it.order === null ? NaN : it.order, runtimeId: undefined });
       $("#rec-next").value = saved.nextN || maxOrder() + 1;
     }
+    restoreTrucks();
     restoreLayers();
     if (L.active) syncRecordScope();
     await resolveRuntimeIds();

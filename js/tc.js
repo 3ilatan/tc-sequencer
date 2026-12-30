@@ -1,6 +1,6 @@
 // tc.js — thin wrapper around the Trimble Connect Workspace API (3D Viewer).
-import { guidKey, guidVariants, findProperty } from "./seqcore.js?v=1.10.0";
-import { cameraForward, boxSphere, frameCamera, angleOf } from "./camera.js?v=1.10.0";
+import { guidKey, guidVariants, findProperty } from "./seqcore.js?v=1.12.0";
+import { cameraForward, boxSphere, frameCamera, angleOf } from "./camera.js?v=1.12.0";
 
 const CDN_URLS = [
   "https://components.connect.trimble.com/trimble-connect-workspace-api/index.js",
@@ -247,6 +247,16 @@ export class Viewer {
       }
     } catch { /* zoom is optional */ }
   }
+
+  /** Bounding box (metres) of each object: Map(runtimeId -> box). */
+  async boxesById(modelId, ids) {
+    const res = await this.api.viewer.getObjectBoundingBoxes(modelId, ids).catch(() => []);
+    return new Map((res || []).filter((b) => b && b.boundingBox).map((b) => [b.id, b.boundingBox]));
+  }
+
+  /** The whole camera, to come back to exactly this view later. */
+  async getCamera() { return this.api.viewer.getCamera(); }
+  async setCamera(cam) { await this.api.viewer.setCamera(cam, { animationTime: 0 }); }
 
   async getAngle() { return angleOf(await this.api.viewer.getCamera()); }
 

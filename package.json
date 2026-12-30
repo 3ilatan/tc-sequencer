@@ -1,9 +1,9 @@
 {
   "name": "tc-construction-sequencer",
-  "version": "1.10.0",
+  "version": "1.12.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/seqcore.test.mjs"
+    "test": "node --test tests/seqcore.test.mjs tests/trucks.test.mjs"
   }
 }

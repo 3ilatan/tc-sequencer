@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MT_Sequencer</title>
-  <link rel="icon" href="icon.png?v=1.10.0" />
-  <link rel="stylesheet" href="css/app.css?v=1.10.0" />
+  <link rel="icon" href="icon.png?v=1.12.0" />
+  <link rel="stylesheet" href="css/app.css?v=1.12.0" />
 </head>
 <body>
 <div id="layout">
@@ -16,7 +16,7 @@
     <header class="hdr">
       <div class="hdr-row">
         <div>
-          <h1 class="brand"><img src="logo.png?v=1.10.0" alt="Metropolitan Timber" class="logo" />MT_Sequencer</h1>
+          <h1 class="brand"><img src="logo.png?v=1.12.0" alt="Metropolitan Timber" class="logo" />MT_Sequencer</h1>
           <div id="project-name" class="muted">Connecting to Trimble Connect…</div>
         </div>
         <span id="conn-dot" class="dot" title="Connection"></span>
@@ -30,6 +30,7 @@
 
     <nav class="tabs" role="tablist">
       <button role="tab" data-tab="layers" class="active">Layers</button>
+      <button role="tab" data-tab="trucks">Trucks</button>
       <button role="tab" data-tab="record">Record</button>
       <button role="tab" data-tab="schedule">Read</button>
       <button role="tab" data-tab="play">Play</button>
@@ -39,7 +40,7 @@
 
     <!-- ============ LAYERS ============ -->
     <section class="tab-body" data-tab="layers">
-      <div class="howto"><b>Start here.</b> Select objects in the 3D view and press <b>+ Selected</b> to put them on a layer. Then press <b>Sequence ›</b> to click out that layer's erection order. Layers play from top to bottom.</div>
+      <div class="howto"><b>Start here.</b> Select objects in the 3D view and press <b>+ Selected</b> to put them on a layer. Then press <b>Sequence ›</b> to click out that layer's erection order. Layers play from top to bottom. To plan deliveries first, go to <b>Trucks</b> once your layers are set.</div>
       <div id="lay-list"></div>
       <div class="row"><input id="lay-new" placeholder="New layer name" aria-label="New layer name" /><button id="lay-add" class="btn">Add layer</button></div>
       <div class="row wrap">
@@ -65,11 +66,55 @@
       </details>
     </section>
 
+    <!-- ============ TRUCKS ============ -->
+    <section class="tab-body" data-tab="trucks" hidden>
+      <div class="howto"><b>Plan the truckloads.</b> Select pieces in the 3D view to see their weight, then put them on a truck. A truck can mix layers. When the loads are right, press <b>Sequence ›</b> to click out the order of each truck.</div>
+      <div id="trk-sel" class="card"></div>
+      <div class="row wrap">
+        <button id="trk-color" class="btn sm">Colour by truck</button>
+        <button id="trk-reset" class="btn sm">Show all</button>
+      </div>
+      <div class="row"><select id="trk-left-layer" class="inline-select" aria-label="Layer to show"></select><button id="trk-left" class="btn sm">Show pieces not on a truck</button></div>
+      <div id="trk-total" class="muted small" style="margin:10px 0 6px"></div>
+      <div id="trk-list"></div>
+      <button id="trk-add" class="btn sm">Add empty truck</button>
+      <details class="manual" id="trk-mats">
+        <summary>Material weights</summary>
+        <p class="help small" style="margin-top:6px">Change a weight and every piece of that material updates. The first one is used for anything without a material.</p>
+        <div id="mat-list"></div>
+        <div class="matrow"><input id="mat-name" placeholder="New material or species" aria-label="New material name" /><input id="mat-density" type="number" min="0" step="any" placeholder="lb/ft³" aria-label="Weight in lb per cubic foot" /><button id="mat-add" class="btn sm">Add</button></div>
+        <h3>Material of each layer</h3>
+        <p class="help small">To change single pieces, select them and use Pieces and weights at the top.</p>
+        <div id="trk-density" class="grid2"></div>
+      </details>
+      <details class="manual" id="trk-cfg">
+        <summary>Truck capacity, deck size and crane</summary>
+        <p class="help small" style="margin-top:6px">These apply to every truck. To change one truck, use the boxes on that truck.</p>
+        <div class="grid2" style="margin-top:6px">
+          <label>Truck capacity (lb)<input data-cfg="maxLb" type="number" min="0" step="any" placeholder="Not checked" /></label>
+          <label>Load height (ft)<input data-cfg="maxH" type="number" min="0" step="any" placeholder="Not checked" /></label>
+          <label>Deck length (ft)<input data-cfg="deckL" type="number" min="0" step="any" placeholder="Not checked" /></label>
+          <label>Deck width (ft)<input data-cfg="deckW" type="number" min="0" step="any" placeholder="Not checked" /></label>
+          <label>Crane capacity at the working radius (lb)<input data-cfg="capacity" type="number" min="0" step="any" placeholder="Not checked" /></label>
+          <label>Rigging per pick (lb)<input data-cfg="rigging" type="number" min="0" step="any" placeholder="0" /></label>
+        </div>
+        <h3>Crane check</h3>
+        <button id="trk-crane" class="btn sm">Check every pick</button>
+        <div id="trk-crane-out" class="small" style="margin-top:6px"></div>
+      </details>
+      <details class="manual">
+        <summary>Share or back up trucks</summary>
+        <p class="help small" style="margin-top:6px">Trucks, typed weights, limits and saved views are kept in this browser, per project. Save them to a file to keep a copy or give them to a teammate. They should load your layers file too.</p>
+        <div class="row wrap" style="margin-top:0"><button id="trk-save" class="btn sm">Save trucks to file</button><label class="btn sm filebtn">Load trucks file<input type="file" id="trk-load" accept=".json" /></label></div>
+      </details>
+      <p class="muted small">Weights are planning estimates. Confirm them against shop weights, the crane's load chart and the lift plan.</p>
+    </section>
+
     <!-- ============ RECORD (phase 1: click order) ============ -->
     <section class="tab-body" data-tab="record" hidden>
       <div class="howto"><b>Record</b> sets the erection order by clicking objects in the 3D view. Use it when you're working out the sequence yourself. <b>Read</b> takes the order from a CSV schedule you already have, such as an erection plan from Excel. You can use both: record a rough order here, then use Read to apply the official IDs.</div>
-      <label>Layer to sequence<select id="rec-layer"></select></label>
-      <label id="rec-solo-row" class="chk" hidden><input type="checkbox" id="rec-solo" checked /> Show only this layer while recording</label>
+      <label>Layer or truck to sequence<select id="rec-layer"></select></label>
+      <label id="rec-solo-row" class="chk" hidden><input type="checkbox" id="rec-solo" checked /> Show only these pieces while recording</label>
       <p class="help">Turn on recording, then click objects in the 3D view in erection order. Each click becomes the next step. Ctrl/box-select several objects to put them in one step.</p>
       <div class="grid2">
         <label>Phase / prefix<input id="rec-phase" value="P1" /></label>
@@ -262,7 +307,43 @@
 
     <!-- ============ WRITE ============ -->
     <section class="tab-body" data-tab="write" hidden>
-      <h3>Export</h3>
+      <h3>Saved views</h3>
+      <p class="help">Turn the 3D view to any angle, name it and save it. Pictures are taken from every view you tick.</p>
+      <div id="view-list"></div>
+      <div class="row"><input id="view-name" placeholder="View name, e.g. Street side" aria-label="View name" /><button id="view-save" class="btn">Save this view</button></div>
+
+      <h3>Pictures and Excel</h3>
+      <p class="help">Choose which stages to picture: one per layer, one per truck, or one per step.</p>
+      <div class="row wrap" style="margin:0 0 6px">
+        <label class="chk"><input type="checkbox" id="pic-layers" checked /> Layers</label>
+        <label class="chk"><input type="checkbox" id="pic-trucks" checked /> Trucks</label>
+        <label class="chk"><input type="checkbox" id="pic-steps" /> Detailed steps</label>
+      </div>
+      <div class="grid2">
+        <label>Rest of the model<select id="pic-style">
+          <option value="focus">Earlier ghosted, later hidden</option>
+          <option value="build">Earlier solid, later hidden</option>
+          <option value="ghost">Everything else ghosted</option>
+          <option value="only">Hidden</option>
+        </select></label>
+        <label>Framing<select id="pic-frame">
+          <option value="fixed">Exactly as saved</option>
+          <option value="zoom">Same angle, zoom to each</option>
+        </select></label>
+      </div>
+      <label class="chk"><input type="checkbox" id="pic-inxls" checked /> Put the pictures in the Excel workbook</label>
+      <div class="row wrap" style="margin-top:4px">
+        <button id="xls-export" class="btn primary">Download Excel</button>
+        <button id="pic-export" class="btn">Download pictures (.zip)</button>
+        <button id="pic-one" class="btn">Picture of what's on screen</button>
+      </div>
+      <div id="pic-progress" hidden>
+        <div class="progress"><div></div></div>
+        <div class="row"><span id="pic-status" class="muted small"></span><button id="pic-cancel" class="btn sm">Cancel</button></div>
+      </div>
+
+      <hr />
+      <h3>Sequence CSV</h3>
       <p class="help">One row per sequenced object, in build order. Choose any sequence data and model properties as columns. Use it to share the sequence: edit it in Excel and load it back with <b>Read</b>, or import it into Tekla or Revit.</p>
       <details id="exp-cols" class="manual">
         <summary>Columns to include (<span id="exp-count"></span>)</summary>
@@ -328,6 +409,6 @@
     <div id="toast" role="status"></div>
   </main>
 </div>
-<script type="module" src="js/app.js?v=1.10.0"></script>
+<script type="module" src="js/app.js?v=1.12.0"></script>
 </body>
 </html>
