@@ -1,6 +1,6 @@
-# MT_Sequencer: a Trimble Connect 3D Viewer extension
+# tc_Sequencer: a Trimble Connect 3D Viewer extension
 
-Metropolitan Timber
+MW
 
 This extension runs as a side panel inside the Trimble Connect for Browser 3D Viewer. You use it to:
 
