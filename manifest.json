@@ -3,7 +3,7 @@
   "description": "Metropolitan Timber construction sequencing: record an erection sequence by clicking objects, or read it from a CSV schedule (GUID / Mark), then animate the build, export it as MP4 and share it as a CSV.",
   "url": "https://3ilatan.github.io/TrimbleConnectExtensions/tc-sequencer/index.html",
   "icon": "https://3ilatan.github.io/TrimbleConnectExtensions/tc-sequencer/icon.png",
-  "infoUrl": "https://jquantz.github.io/TrimbleConnectExtensions/tc-sequencer/README.md",
+  "infoUrl": "https://3iltan.github.io/TrimbleConnectExtensions/tc-sequencer/README.md",
   "extensionType": [
     "3dviewer"
   ],
